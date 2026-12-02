@@ -116,8 +116,18 @@ def _param(tool, name):
 
 
 def find_tool(libs, t):
-    """The library tool of this type family and diameter (and pitch for a tap), from Autodesk's sample libraries; else a tool made from
-    our own data. Type names differ between libraries ('tap right hand', 'tap'), so the first word of the type is matched."""
+    """The tool chosen from Fusion's own library (t["ref"]: library + index) when there is one; else the library tool of this type family
+    and diameter (and pitch for a tap), from Autodesk's sample libraries; else a tool made from our own data (the database fallback).
+    Type names differ between libraries ('tap right hand', 'tap'), so the first word of the type is matched."""
+    if t.get("ref"):
+        lib = adsk.cam.CAMManager.get().libraryManager.toolLibraries.toolLibraryAtURL(adsk.core.URL.create(t["ref"]["library"]))
+        if lib is None or not 0 <= int(t["ref"]["index"]) < lib.count:
+            raise RuntimeError(f"the chosen Fusion tool {t['name']!r} is no longer in {t['ref']['library']}")
+        tool = lib.item(int(t["ref"]["index"]))
+        d = (_param(tool, "tool_diameter") or 0) * 10
+        if t.get("diameter") and abs(d - t["diameter"]) > 0.01:
+            raise RuntimeError(f"the Fusion tool at {t['ref']['library']} #{t['ref']['index']} is now D{d:g}, not D{t['diameter']:g}: the library changed")
+        return tool
     family = t["type"].split()[0]
     for lib in libs:
         for tool in lib:
@@ -412,12 +422,20 @@ def gather_catalog(cam):
         out["machines"] = ft.get_available_machines()["machines"]
     except Exception as ex:
         notes.append(f"machines not listed: {ex}")
-    for url, lib in ft._libraries():
+    for m in out["machines"]:                                                   # id, post, simulation model (what Fusion's API says)
+        try:
+            m.update({k: v for k, v in ft.get_machine_details(m["url"]).items() if k not in m})
+        except Exception as ex:
+            notes.append(f"machine {m.get('model')} details not read: {ex}")
+    out["tools"] = []
+    for url, lib in ft._libraries(every=True):
         types = {}
         try:
             for i in range(lib.count):
-                info = ft._tool_info(lib.item(i))
+                info = ft._tool_info(lib.item(i), url, i, full=True)
                 types.setdefault(str(info["type"]), set()).add(info["diameter_mm"])
+                if len(out["tools"]) < 600:                                     # every tool, each with its library + index
+                    out["tools"].append(info)
             out["tool_libraries"].append({"url": url, "tools": lib.count, "types": {k: sorted(v) for k, v in types.items()}})
         except Exception as ex:
             notes.append(f"tool library {url} not read: {ex}")
@@ -501,14 +519,19 @@ def run_job(folder, quiet=False):
         def make_setup(s=s):
             si = cam.setups.createInput(adsk.cam.OperationTypes.TurningOperation if turning else adsk.cam.OperationTypes.MillingOperation)
             si.models = [body]
-            si.stockMode = adsk.cam.SetupStockModes.RelativeCylinderStock if turning else adsk.cam.SetupStockModes.RelativeBoxStock
+            box = (job.get("inputs") or {}).get("stock_box") if not turning else None   # L x W x H the person confirmed (mm)
+            si.stockMode = adsk.cam.SetupStockModes.RelativeCylinderStock if turning else \
+                adsk.cam.SetupStockModes.FixedBoxStock if box else adsk.cam.SetupStockModes.RelativeBoxStock
             su = cam.setups.add(si)
             su.name = s["title"]
             pr = su.parameters
             st = job["stock"]
             step("stock offsets: simple", lambda: setp(pr, "job_stockOffsetMode", "simple", enum=True))           # documented
             step("stock offset sides", lambda: setp_any(pr, ("job_stockOffsetSides", "job_stockOffset"), f"{st['side']} mm"))
-            if not turning:
+            if box:                                                             # parameter names unverified until a real Fusion run
+                for axis, v in zip("XYZ", box):
+                    step(f"stock box {axis} {v:g} mm", lambda axis=axis, v=v: setp(pr, f"job_stockFixed{axis}", f"{v} mm"))
+            elif not turning:
                 step("stock offset top", lambda: setp(pr, "job_stockOffsetTop", f"{st['top']} mm"))
                 step("stock offset bottom", lambda: setp(pr, "job_stockOffsetBottom", f"{st['bottom']} mm"))
             if s["up"] != "+z" or turning:                                      # Z along the side that points up / along the spindle

@@ -46,12 +46,8 @@ def part_inputs(rid: str, part_id: str) -> dict:
         p = it.get("params") or {} if isinstance(it, dict) else {}
         if p.get("thread_note") and p.get("diameter"):
             threads[round(float(p["diameter"]), 2)] = str(p["thread_note"])
-    material = ""
-    try:
-        result = json.loads((RESULTS / f"{rid}.json").read_text(encoding="utf-8"))
-        material = ((result.get("drawing_model") or {}).get("title_block") or {}).get("material") or ""
-    except (OSError, ValueError):
-        pass
+    from app.server import _material_text
+    material = _material_text(rid)
     return {"tri": tri, "name": item["name"], "job_id": item["job_id"], "threads": threads, "material_text": material}
 
 

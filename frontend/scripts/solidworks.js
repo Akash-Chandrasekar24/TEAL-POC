@@ -29,9 +29,9 @@ function doubtSection(r, blocked, post) {
 
 // ---- THE SolidWorks button: one uninterrupted flow (build lists -> AI decides any doubt -> every part built -> one assembly)
 const FLOW_ITEM = { to_prepare: "Waiting", preparing: "Writing its build list…", listed: "Build list ready", queued: "Waiting for SolidWorks", building: "Building in SolidWorks…",
-  awaiting_review: "Built", accepted: "Built", exported: "Built", not_buildable: "Not built", list_failed: "Not built", build_failed: "Not built",
+  awaiting_review: "Built", accepted: "Built", exported: "Built: STEP file ready", not_buildable: "Not built", list_failed: "Not built", build_failed: "Not built",
   needs_human: "Not built", awaiting_fix_approval: "Not built", llm_failed: "Not built", stopped: "Stopped (server restarted)",
-  needs_answer: "Needs your answer before SolidWorks" };
+  needs_answer: "Needs your answer before SolidWorks", exporting: "Saving its STEP file…" };
 
 // A part whose build list has doubts: every question with the spot of the drawing it is about outlined, and the designer's answer.
 // Nothing is built until every part's questions are answered (the AI never builds on its own guess).
@@ -69,7 +69,7 @@ function flowBox(r, data, reload, status) {
   const waiting = batch?.flow === "one_button" && batch.phase === "waiting_for_answers";
   const asking = (batch?.flow === "one_button" ? batch.items || [] : []).filter((it) => it.status === "needs_answer");
   const unanswered = r.openQuestions || 0;
-  const start = el("button", { type: "button", class: "btn build-all", text: batch?.flow === "one_button" && batch.phase === "done" ? "Build in SolidWorks again" : stopped || waiting ? "Continue: build in SolidWorks" : "Build in SolidWorks",
+  const start = el("button", { type: "button", class: "btn build-all", text: batch?.flow === "one_button" && batch.phase === "done" ? "Build again" : stopped || waiting ? "Continue: build" : "Build",
     disabled: running || !sw.ready || asking.length > 0 || unanswered > 0 });
   start.addEventListener("click", async () => {
     start.disabled = true;
@@ -87,13 +87,16 @@ function flowBox(r, data, reload, status) {
     const why = it.job?.detail || it.detail;
     if (bad && why) row.append(el("small", { text: why.slice(0, 220) }));
     if (ok && it.verification) row.append(verificationBox(it.verification));   // the built model checked against the drawing
-    if (it.job && ok) row.append(el("button", { type: "button", class: "m-link", text: "Open", onclick: () => { r.workflowJob = it.job; window.dispatchEvent(new CustomEvent("studio:job", { detail: { job: it.job } })); show(r); pollJob(r); } }));
+    // the build's result is the part's STEP file (no accept step: the checks against the drawing ran before it was exported)
+    const step = ph === "exported" && (it.job?.exports || []).find((f) => f.format === "STEP");
+    if (step) row.append(el("a", { class: "btn small step-file", href: step.url, download: `${it.name || it.part_id}.step`, text: "STEP file" }));
+    if (step && it.fusion_job) row.append(el("small", { class: "step-sent", text: "Sent to Fusion for machining." }));
     if (it.job_id && ph !== "building") row.append(el("button", { type: "button", class: "m-link", text: r.liveOpen === it.job_id ? "Hide the build log" : "Show the build log",
       onclick: () => { r.liveOpen = r.liveOpen === it.job_id ? null : it.job_id; reload(); } }));
     if (it.job_id && (ph === "building" || r.liveOpen === it.job_id)) row.append(livePanel(r, it.job_id, ph === "building"));   // what SolidWorks is doing now
     if (ph === "needs_answer") { row.classList.replace("busy", "ask"); row.append(partQuestions(r, it, reload)); }
     if (ok) {                                                                  // machining: tools and G-code, the studio's step 4
-      row.append(el("button", { type: "button", class: "btn secondary small cam-open", text: "Machining: tools and G-code →",
+      row.append(el("button", { type: "button", class: "btn secondary small cam-open", text: "Machining in Fusion →",
         onclick: () => { window.camStepSelect = it.part_id; window.studioNavigate?.(4); window.camStepOpen?.(document.querySelector(".machining-slot")); } }));
     }
     return row;
@@ -117,7 +120,7 @@ function flowBox(r, data, reload, status) {
       ? `Done: ${built.length} of ${items.length} part${items.length === 1 ? "" : "s"} built.${batch.error ? " " + batch.error : ""}`
       : stopped ? "The last run stopped because the server restarted. Press Continue: parts already built are kept, the rest are built now."
       : waiting ? (asking.length ? `Waiting for your answers: ${asking.length} part${asking.length === 1 ? " has" : "s have"} doubts (below). Nothing goes to SolidWorks until every doubt is answered.`
-        : "Every doubt is answered. Press Continue to build in SolidWorks.")
+        : "Every doubt is answered. Press Continue to build.")
       : "One click builds the whole drawing: the build steps for every part, the parts in SolidWorks and, for several parts, one assembly. If the AI is unsure of anything, it stops and asks you first." });
   const warn = unanswered && !running ? el("p", { class: "flow-warn", text: `${unanswered} open question${unanswered === 1 ? " is" : "s are"} not answered on the Review page. ` +
     "Answer them first: nothing is built in SolidWorks while the drawing is in doubt." }) : null;
@@ -411,7 +414,7 @@ function partsPanel(r) {
       body.append(el("div", { class: "part-actions" }, create, upload, file));
       return el("article", { class: "part-card", "data-part": part.id }, head, body);
     });
-    host.replaceChildren(el("div", { class: "parts-head" }, el("h3", { text: "Build in SolidWorks" })),
+    host.replaceChildren(el("div", { class: "parts-head" }, el("h3", { text: "Build" })),
       flowBox(r, data, () => load(true), status), swLine, status,
       el("details", { class: "part-details" }, el("summary", { text: `Per-part details (${rows.length} part${rows.length === 1 ? "" : "s"})` }),
         el("div", { class: "part-list" }, rows)));
@@ -499,7 +502,7 @@ function pollJob(r) {
 function workflowCard(r) {
   const job = r.workflowJob;
   const card = el("section", {class:"card pad", "aria-live":"polite"}, el("h2", {text:"SolidWorks and final review"}));
-  if (!job) { card.append(el("p", {text:"Nothing is building yet. Press Build in SolidWorks above to start."})); return card; }
+  if (!job) { card.append(el("p", {text:"Nothing is building yet. Press Build above to start."})); return card; }
   const labels = {awaiting_approval:"Ready for your approval", building:"Building in SolidWorks…", resuming:"Continuing…", exporting:"Preparing confirmed exports…",
     awaiting_fix_approval:"SolidWorks needs your confirmation", awaiting_review:"Compare your drawing with the 3D model", accepted:"Model confirmed — ready to export", exported:"Exports ready", needs_human:"Paused for your input", changes_requested:"Corrections requested", llm_failed:"Model call paused", aborted:"Job stopped"};
   card.append(el("p", {class:"workflow-status", text:labels[job.phase] || job.phase}));

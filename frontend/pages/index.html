@@ -469,6 +469,16 @@ function isAssembly(r) {
     (r.readiness?.assessments || []).some((a) => ["assembly","detail_sheet","mixed"].includes(a.document_kind));
 }
 
+// The part's material as the sheet prints it, and the known material it names (machining starts from it; you can change it there).
+function materialField(m) {
+  m = m || {};
+  const known = m.name, printed = m.printed;
+  const chip = el("span", { class: `m-chip ${known ? "high" : printed ? "check" : "low"}`,
+    text: known ? (printed && printed !== known ? `Printed: ${printed}` : `From the ${m.where}`) : printed ? "Not a known material" : "Not on the drawing",
+    title: known || printed ? `Read from the ${m.where}: "${printed}".` : "The sheet names no material: choose it when machining starts." });
+  return el("div", { class: "meta-field material-field" }, "Material ", el("b", { text: known || printed || "Not stated" }), chip);
+}
+
 function designCard(r) {
   const model = r.drawing_model;
   const controls = el("fieldset", { class: "design-controls" });
@@ -501,7 +511,8 @@ function designCard(r) {
   };
   controls.append(el("div", { class: "meta" },
     needsInput(unit, "Unit", "Unit is not clear on the drawing — confirm mm or inches. Values are never converted automatically.", (v) => settingEvidence("unit", model, v)),
-    needsInput(projection, "Projection", "No projection symbol or note was readable — confirm first or third angle.", (v) => settingEvidence("projection", model, v))), notes);
+    needsInput(projection, "Projection", "No projection symbol or note was readable — confirm first or third angle.", (v) => settingEvidence("projection", model, v)),
+    materialField(r.material)), notes);
   // ---- measurements: ONE filtered list. Hovering a row outlines its callout on the drawing (and the reverse); click a value to correct it.
   const where = measureBoxes(r);
   const tell = () => { if (typeof Event !== "undefined") controls.dispatchEvent(new Event("change", { bubbles: true })); };   // marks the review as edited

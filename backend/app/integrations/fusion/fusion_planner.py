@@ -35,6 +35,28 @@ TYPE = {"end_mill": "flat end mill", "face_mill": "face mill", "drill": "drill",
         "turn_bore": "turning boring"}
 OLD_PROGRAM = "prepare the program again: it was saved before operations kept their holes and cycles"
 TOOL_GEO = ("type", "diameter", "flutes", "flute_length", "overall_length", "corner_radius", "point_angle", "pitch")
+# Fusion's tool type -> ours (the types the planner uses; ball / chamfer / turning tools are not planned from Fusion's library yet)
+FROM_FUSION = {"flat end mill": "end_mill", "bull nose end mill": "end_mill", "face mill": "face_mill", "drill": "drill",
+               "spot drill": "spot_drill", "center drill": "centre_drill", "tap right hand": "tap", "tap": "tap"}
+
+
+def from_fusion(tools: list) -> list:
+    """Fusion's tools (gather_catalog) as the planner's tool records. Each keeps `ref` (its library and index): Fusion then machines
+    with that very tool. id = "fz:<library>#<index>"."""
+    out = []
+    for t in tools or []:
+        kind = FROM_FUSION.get(str(t.get("type") or "").strip().lower())
+        d = t.get("diameter_mm") or 0
+        if not kind or d <= 0:
+            continue
+        material = str(t.get("tool_material") or "carbide").lower()
+        out.append({"id": f"fz:{t['library']}#{t['index']}", "ref": {"library": t["library"], "index": t["index"]}, "type": kind,
+                    "name": (str(t.get("description") or "").strip() or f"{t.get('type')} D{d:g}") + (f" (T{t['number']})" if t.get("number") else ""),
+                    "diameter": d, "flutes": t.get("flutes") or (2 if kind == "end_mill" else 1), "flute_length": t.get("flute_length_mm") or 0,
+                    "overall_length": t.get("overall_length_mm") or 0, "tool_material": "hss" if material.startswith("hss") else "carbide",
+                    "corner_radius": t.get("corner_radius_mm") or 0, "point_angle": t.get("point_angle") or 0, "pitch": t.get("pitch_mm") or 0,
+                    "number": t.get("number"), "holder": t.get("holder") or "", "source": "fusion"})
+    return out
 
 
 # ------------------------------------------------------------------ cutting data
@@ -120,8 +142,9 @@ def _milling(f, material, machine, tools, cutting, group, picked=None) -> dict:
     rmin = f.get("inside_corner_min_radius")
     fin = [t for t in reach if t["diameter"] <= rough["diameter"] and (rmin is None or t["diameter"] / 2 <= rmin - 0.05)]
     finish = fin[-1] if fin else ems[0]
-    face = by_id.get("fm50") if width >= 25 and "fm50" in by_id else rough
-    spot = by_id.get("sp10")
+    nearest = lambda kind, d: min((t for t in tools if t["type"] == kind), key=lambda t: abs(t["diameter"] - d), default=None)
+    face = (nearest("face_mill", 50) or rough) if width >= 25 else rough     # the face mill nearest 50 mm, from whichever library
+    spot = nearest("spot_drill", 10)
     warnings, notes = [], []
     reaches = lambda t: t["overall_length"] - HOLDER_MM >= depth
     fits_corner = lambda t: rmin is None or t["diameter"] / 2 <= rmin - 0.05
@@ -264,6 +287,7 @@ def to_fusion(plan_: dict, tools_by_id: dict) -> dict:
             continue
         t = {**(tools_by_id.get(op["tool_id"]) or {}), **(op.get("tool_geo") or {})}
         tool = {"number": op["number"], "name": op["tool"], "type": TYPE.get(t.get("type"), "flat end mill"), "diameter": t.get("diameter"),
+                "ref": t.get("ref"),                                            # Fusion's own tool (library + index), when chosen from it
                 "flutes": t.get("flutes"), "flute_length": t.get("flute_length"), "overall_length": t.get("overall_length"),
                 "corner_radius": t.get("corner_radius") or 0, "point_angle": t.get("point_angle"), "pitch": op.get("pitch") or t.get("pitch")}
         item = {"setup": op["setup"], "kind": op["kind"], "title": op["title"], "strategies": table[op["kind"]], "tool": tool,

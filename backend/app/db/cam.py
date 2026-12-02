@@ -28,6 +28,8 @@ CREATE TABLE IF NOT EXISTS machines (id TEXT PRIMARY KEY, name TEXT NOT NULL, ki
   archived INTEGER NOT NULL DEFAULT 0, updated REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS programs (result_id TEXT, part_id TEXT, version INTEGER, job_id TEXT, machine_id TEXT, material_id TEXT, status TEXT,
   code TEXT, plan TEXT, note TEXT, author TEXT, approved_by TEXT, created REAL, PRIMARY KEY (result_id, part_id, version));
+CREATE TABLE IF NOT EXISTS fusion_jobs (name TEXT PRIMARY KEY, result_id TEXT, part_id TEXT, mode TEXT, state TEXT, analysed TEXT,
+  catalog TEXT, recommendation TEXT, confirmed TEXT, created REAL, updated REAL);
 """
 
 
@@ -69,6 +71,29 @@ def ingest_seed(con: sqlite3.Connection, seed: Path = SEED) -> dict:
 
 def rows(sql: str, args=()) -> list[dict]:
     return [dict(r) for r in connect().execute(sql, args).fetchall()]
+
+
+# ------------------------------------------------------------------ Fusion jobs (what Fusion offered, what was recommended and confirmed)
+def record_fusion_job(name: str, result_id, part_id, mode: str, *, state: str | None = None, analysed: str | None = None,
+                      catalog=None, recommendation=None, confirmed=None) -> None:
+    """One row per Fusion job; later calls fill in what is new (the catalog Fusion listed, the recommendation, the confirmed choice,
+    the state). The inbox folder keeps the files; this is the record that outlives it."""
+    now = time.time()
+    with _LOCK:
+        con = connect()
+        con.execute("INSERT OR IGNORE INTO fusion_jobs (name, result_id, part_id, mode, state, created, updated) VALUES (?,?,?,?,?,?,?)",
+                    (name, result_id, part_id, mode, state or "waiting", now, now))
+        fields = {"state": state, "analysed": analysed, "catalog": catalog, "recommendation": recommendation, "confirmed": confirmed}
+        for k, v in fields.items():
+            if v is not None:
+                con.execute(f"UPDATE fusion_jobs SET {k}=?, updated=? WHERE name=?", (v if isinstance(v, str) else json.dumps(v, default=str), now, name))
+
+
+def fusion_jobs(result_id: str, part_id: str | None = None) -> list[dict]:
+    sql, args = "SELECT * FROM fusion_jobs WHERE result_id=?", [result_id]
+    if part_id:
+        sql, args = sql + " AND part_id=?", args + [part_id]
+    return rows(sql + " ORDER BY created DESC", tuple(args))
 
 
 # ------------------------------------------------------------------ lookups

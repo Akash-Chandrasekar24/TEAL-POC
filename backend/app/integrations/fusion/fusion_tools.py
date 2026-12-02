@@ -53,18 +53,42 @@ def _operation(setup, name):
     raise ValueError(f"no operation {name!r} in {setup.name}: " + ", ".join(setup.operations.item(i).name for i in range(setup.operations.count)))
 
 
-def _tool_info(tool, library=None, index=None):
+def _tool_info(tool, library=None, index=None, full=False):
     p = lambda n: fs._param(tool, n)
     out = {"type": p("tool_type"), "diameter_mm": round((p("tool_diameter") or 0) * 10, 3), "flute_length_mm": round((p("tool_fluteLength") or 0) * 10, 3),
            "overall_length_mm": round((p("tool_overallLength") or 0) * 10, 3), "number": p("tool_number"), "description": p("tool_description")}
+    if full:                                                                    # what the recommendation and the plan need (cm -> mm)
+        out.update(flutes=p("tool_numberOfFlutes"), corner_radius_mm=round((p("tool_cornerRadius") or 0) * 10, 3),
+                   tool_material=p("tool_material"), pitch_mm=round((p("tool_threadPitch") or 0) * 10, 4), point_angle=p("tool_tipAngle"),
+                   holder=p("holder_description") or "", presets=_presets(tool))
     if library is not None:
         out.update(library=library, index=index)
     return out
 
 
-def _libraries(library=None):
+def _presets(tool):
+    """The tool's cutting presets as Fusion keeps them (name, spindle speed, cutting feed): shown with the tool, never used blindly."""
+    out = []
+    try:
+        for i in range(tool.presets.count):
+            pr = tool.presets.item(i)
+            q = lambda n: fs._param(pr, n)
+            out.append({"name": pr.name, "rpm": q("tool_spindleSpeed"), "feed_mm_min": (q("tool_feedCutting") or 0) * 10 or None})
+    except Exception:
+        pass
+    return out[:6]
+
+
+def _libraries(library=None, every=False):
     mgr = adsk.cam.CAMManager.get().libraryManager.toolLibraries
     urls = [library] if library else list(fs.LIBRARIES)
+    if every and not library:                                                   # the shop's own libraries (local, cloud, hub) as well
+        for loc in _LOCATIONS:
+            try:
+                urls += [u.toString() for u in mgr.childAssetURLs(mgr.urlByLocation(getattr(adsk.cam.LibraryLocations, loc)))]
+            except Exception:
+                pass
+        urls = list(dict.fromkeys(urls))
     out = []
     for url in urls:
         try:

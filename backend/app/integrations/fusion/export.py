@@ -12,6 +12,7 @@ import json
 import os
 import threading
 import time
+import uuid
 import zipfile
 from pathlib import Path
 
@@ -41,14 +42,15 @@ def analyse_job(rid: str, part_id: str, job_id: str, material_text: str = "", me
 
 
 def plan_job(rid: str, part_id: str, job_id: str, material_id: str, machine_id: str, meta: dict | None = None, *, chosen: dict | None = None,
-             fusion_machine_url: str | None = None, stock_material: str | None = None, reuse: str | None = None) -> dict:
+             fusion_machine_url: str | None = None, stock_material: str | None = None, reuse: str | None = None, tools: list | None = None,
+             stock_box: list | None = None) -> dict:
     """A job that Fusion PLANS itself: the part, the person's material, the machine, the tool library and the cutting data go along;
     the add-in reads the part's features, plans (fusion_planner.plan), builds, generates and posts. The plan comes back with the G-code."""
     material, machine = db.material(material_id), db.machine(machine_id)
     tag = f"fusion-{int(time.time())}"
     return {"mode": "plan", "part": part_id, "units": "mm", "model": f"{part_id}.step", "material": material["name"],
-            "inputs": {"material": material, "machine": machine, "tools": db.tools(), "cutting": db.rows("SELECT * FROM cutting_data"),
-                       "chosen": chosen or {}, "fusion_machine_url": fusion_machine_url, "stock_material": stock_material},
+            "inputs": {"material": material, "machine": machine, "tools": tools or db.tools(), "cutting": db.rows("SELECT * FROM cutting_data"),
+                       "chosen": chosen or {}, "fusion_machine_url": fusion_machine_url, "stock_material": stock_material, "stock_box": stock_box},
             "reuse": reuse,
             "process": None, "setups": [], "ops": [], "skipped": [], "stock": {}, "wcs_box_point": BOX_POINT, "expect": meta or {},
             "source": {"result_id": rid, "part_id": part_id, "job_id": job_id, "material_id": material_id, "machine_id": machine_id},
@@ -87,10 +89,14 @@ def push_job(j: dict, step: bytes | None, name: str) -> str:
     """Write one job (job.json + the part's STEP) into the inbox; returns its folder name."""
     if not step:
         raise ValueError("Export the part from SolidWorks first: the STEP file is what Fusion machines")
+    name = f"{name}-{uuid.uuid4().hex[:6]}"                                   # two jobs in the same second never share a folder or a record
     d = INBOX / name
     d.mkdir(parents=True)
     (d / j["model"]).write_bytes(step)
     (d / "job.json").write_text(json.dumps(j, indent=1), encoding="utf-8")   # job.json last: the add-in starts on it
+    if j.get("mode") == "analyse":
+        src = j.get("source") or {}
+        db.record_fusion_job(name, src.get("result_id"), src.get("part_id"), "analyse")
     return name
 
 
@@ -98,6 +104,16 @@ _IMPORT = threading.Lock()
 
 
 def status(name: str) -> dict:
+    out = _status(name)
+    if out.get("state") in ("recommended", "done", "cancelled"):                # the record keeps how each job ended
+        try:
+            db.record_fusion_job(Path(name).name, None, None, "", state=out["state"] if not out.get("stopped") else "stopped")
+        except Exception:                                                     # noqa: BLE001 - the record never breaks the page
+            pass
+    return out
+
+
+def _status(name: str) -> dict:
     """waiting (the add-in has not taken it) | running | cancelled | done. When done, the G-code Fusion posted comes back once as a new
     program version (checked against the machine like any other; download and approval as usual)."""
     d = INBOX / Path(name).name
@@ -158,6 +174,8 @@ def _run_recommendation(d: Path, job: dict, r: dict) -> None:
     except Exception as ex:                                                   # never leave the page waiting forever
         out = {"error": f"no recommendation: {ex}"[:500]}
     (d / "recommendation.json").write_text(json.dumps(out, default=str), encoding="utf-8")
+    db.record_fusion_job(d.name, (job.get("source") or {}).get("result_id"), (job.get("source") or {}).get("part_id"), "analyse",
+                         catalog=r.get("catalog"), recommendation={k: v for k, v in out.items() if k != "pool"})
     (d / "recommend.running").unlink(missing_ok=True)
 
 
@@ -169,17 +187,58 @@ def confirm(name: str, choice: dict) -> str:
         raise ValueError("No analysed Fusion job with a recommendation")
     job = json.loads((d / "job.json").read_text(encoding="utf-8"))
     src = job["source"]
+    machine, material, tools, pool, box = _checked_choice(d, choice)
+    step = (d / job["model"]).read_bytes()
+    j = plan_job(src["result_id"], src["part_id"], src["job_id"], material["id"], machine["id"], job.get("expect"), chosen={"tools": tools},
+                 fusion_machine_url=choice.get("fusion_machine_url") or None, stock_material=choice.get("stock_material") or None, reuse=d.name,
+                 tools=pool, stock_box=box)
+    j["confirmed"] = {k: choice.get(k) for k in ("machine_id", "material_id", "tools", "fusion_machine_url", "stock_material", "stock_box")}
+    name = push_job(j, step, f"{src['part_id']}-build-{int(time.time())}")
+    db.record_fusion_job(name, src["result_id"], src["part_id"], "plan", confirmed=j["confirmed"], analysed=d.name)
+    return name
+
+
+def _checked_choice(d: Path, choice: dict):
+    """The person's choice checked against what the analyse job offered: the machine and material in the database, each tool in the
+    recommendation's pool (Fusion's tools first), the Fusion machine and stock material in Fusion's lists, a stock box that holds the part."""
+    rec = json.loads((d / "recommendation.json").read_text(encoding="utf-8"))
+    r = json.loads((d / "result.json").read_text(encoding="utf-8"))
     machine, material = db.machine(str(choice.get("machine_id") or "")), db.material(str(choice.get("material_id") or ""))
-    lib = {t["id"]: t for t in db.tools()}
+    pool = rec.get("pool") or db.tools()
+    lib = {t["id"]: t for t in pool}
     tools = {k: v for k, v in (choice.get("tools") or {}).items() if k in ("face", "rough", "finish") and v}
     for role, tid in tools.items():
         if tid not in lib:
-            raise ValueError(f"No tool {tid!r} for {role}")
-    step = (d / job["model"]).read_bytes()
-    j = plan_job(src["result_id"], src["part_id"], src["job_id"], material["id"], machine["id"], job.get("expect"), chosen={"tools": tools},
-                 fusion_machine_url=choice.get("fusion_machine_url") or None, stock_material=choice.get("stock_material") or None, reuse=d.name)
-    j["confirmed"] = {k: choice.get(k) for k in ("machine_id", "material_id", "tools", "fusion_machine_url", "stock_material")}
-    return push_job(j, step, f"{src['part_id']}-build-{int(time.time())}")
+            raise ValueError(f"No tool {tid!r} for {role} in this job's tool list")
+    cat = r.get("catalog") or {}
+    if choice.get("fusion_machine_url") and choice["fusion_machine_url"] not in {m.get("url") for m in cat.get("machines") or []}:
+        raise ValueError("That Fusion machine is not in this Fusion's machine library")
+    if choice.get("stock_material") and choice["stock_material"] not in (cat.get("materials") or []):
+        raise ValueError("That stock material is not in this Fusion document")
+    box = choice.get("stock_box")
+    if box is not None:
+        try:
+            box = [round(float(v), 2) for v in box]
+        except (TypeError, ValueError):
+            raise ValueError("Give the stock as three sizes in mm: length, width, height") from None
+        size = sorted((r.get("features") or {}).get("size") or [0, 0, 0])
+        if len(box) != 3 or not all(0 < v <= 5000 for v in box) or any(b < s for b, s in zip(sorted(box), size)):
+            raise ValueError(f"The stock must hold the part ({' x '.join(f'{v:g}' for v in size)} mm) and be under 5 m")
+    return machine, material, tools, pool, box
+
+
+def preview(name: str, choice: dict) -> dict:
+    """The operations Fusion will make with this choice, before anything runs: the same planner the add-in runs, on the features Fusion
+    read. Shown on the confirmation screen; nothing is sent to Fusion."""
+    d = INBOX / Path(name).name
+    if not (d / "recommendation.json").is_file():
+        raise ValueError("No analysed Fusion job with a recommendation")
+    machine, material, tools, pool, box = _checked_choice(d, choice)
+    r = json.loads((d / "result.json").read_text(encoding="utf-8"))
+    p = planner.plan(r["features"], {**material, "group": material["iso_group"]}, machine, pool, db.rows("SELECT * FROM cutting_data"),
+                     {"tools": tools})
+    return {"ops": [{k: o.get(k) for k in ("setup", "kind", "title", "tool", "tool_id", "rpm", "feed")} for o in p["ops"]],
+            "setups": p.get("setups", []), "warnings": p.get("warnings", []), "notes": p.get("notes", []), "stock_box": box}
 
 
 def problems_of(r: dict) -> list:

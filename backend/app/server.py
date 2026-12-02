@@ -307,6 +307,8 @@ def result_with_design(rid: str) -> dict:
     if assembly_latest.is_file():
         saved = json.loads(assembly_latest.read_text(encoding="utf-8"))
         result["assembly"] = assembly_artifact(rid, saved["id"])
+    from app.domain.drawing.material import drawing_material
+    result["material"] = drawing_material(result)                            # what the sheet prints, matched to a known material
     result["review_hash"] = DrawingModel.model_validate(result["drawing_model"]).digest()
     result["measurement_review"]=review_index(result,DrawingModel.model_validate(result["drawing_model"]))
     result["confidence_policy"]=rubric_spec()
@@ -983,6 +985,16 @@ def _step_and_meta(job_id: str):
         return step, None                                                       # an export made before the record existed
 
 
+def _material_text(rid: str) -> str:
+    """The drawing's material for machining: the known name it matched (e.g. "Mild Steel" for "MS"), else the printed text, else ""."""
+    from app.domain.drawing.material import drawing_material
+    try:
+        m = drawing_material(json.loads((RESULTS / f"{rid}.json").read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return ""
+    return m["name"] or m["printed"]
+
+
 def cam_action(body: dict, llm_name=None) -> dict:
     """The Machining panel's actions. Generating runs the AI planner and the geometry engine (tens of seconds); everything else is quick."""
     from app.db import cam as cam_db
@@ -1025,18 +1037,14 @@ def cam_action(body: dict, llm_name=None) -> dict:
         item = next((it for it in (load_batch(rid) or {}).get("items", []) if it["part_id"] == part), None)
         if not item or not item.get("job_id"):
             raise ValueError("Build this part in SolidWorks first: Fusion machines the built model")
-        step, meta = _step_and_meta(item["job_id"])
-        material_text = ""
-        try:
-            result = json.loads((RESULTS / f"{rid}.json").read_text(encoding="utf-8"))
-            material_text = ((result.get("drawing_model") or {}).get("title_block") or {}).get("material") or ""
-        except (OSError, ValueError):
-            pass
-        job = cam_fusion.analyse_job(rid, part, item["job_id"], material_text, meta)
-        return {"fusion_job": cam_fusion.push_job(job, step, f"{part}-analyse-{int(time.time())}")}
+        _export_step(item["job_id"])                                               # a part built before the gate was removed: its STEP now
+        return {"fusion_job": _start_machining(rid, part, item["job_id"])}
     if action == "fusion_confirm":                                             # step 2: the person confirmed the recommendation: build
         from app.integrations.fusion import export as cam_fusion
         return {"fusion_job": cam_fusion.confirm(str(body.get("name", "")), body.get("choice") if isinstance(body.get("choice"), dict) else {})}
+    if action == "fusion_preview":                                             # the operations this choice makes, before confirming
+        from app.integrations.fusion import export as cam_fusion
+        return {"preview": cam_fusion.preview(str(body.get("name", "")), body.get("choice") if isinstance(body.get("choice"), dict) else {})}
     if action == "fusion_cancel":                                              # the add-in will not start it / stops before its next step
         from app.integrations.fusion import export as cam_fusion
         return cam_fusion.cancel(str(body.get("name", "")))
@@ -1516,6 +1524,7 @@ def _build_each(rid):
         _verify_and_correct(rid, part_id, batch.get("llm"), first=report)
     if checks:
         checks.shutdown(wait=False)
+    _finish_parts(rid)
     batch = load_batch(rid)
     batch["phase"] = "done"
     _save_batch(rid, batch)
@@ -1571,6 +1580,53 @@ def _verify_once(rid: str, part_id: str, llm_name=None) -> dict | None:
     rep = mc.verify(WORKFLOW.artifact(job, "mesh"), drawing.read_bytes() if drawing.is_file() else None, result, part, llm_name,
                     notes=for_result(rid, part.get("name") or part_id))
     return {**rep, "_job": job}
+
+
+def _export_step(job_id: str) -> dict:
+    """No accept gate (the user's decision, 2026-12-02): the checked part is accepted and exported at once; its STEP is the build's
+    result. The checks against the drawing (and their corrections) ran before this."""
+    job = WORKFLOW.status(job_id)
+    if job["phase"] == "awaiting_review":
+        job = WORKFLOW.action(job_id, job["revision"], "accept", review_hash=job["review_hash"], compared_drawing=True, checked_measurements=True)
+    if job["phase"] == "accepted":
+        job = WORKFLOW.action(job_id, job["revision"], "export", review_hash=job["review_hash"])
+    return job
+
+
+def _start_machining(rid: str, part_id: str, job_id: str) -> str:
+    """The exported STEP goes to Fusion: the analyse job imports it, checks it against SolidWorks' size and volume, reads its features
+    and lists Fusion's machines, tools and materials; the agent then recommends from them (Machining page). Returns the job's name."""
+    from app.integrations.fusion import export as cam_fusion
+    step, meta = _step_and_meta(job_id)
+    if not step:
+        raise ValueError("the part has no exported STEP")
+    job = cam_fusion.analyse_job(rid, part_id, job_id, _material_text(rid), meta)
+    return cam_fusion.push_job(job, step, f"{part_id}-analyse-{int(time.time())}")
+
+
+def _finish_parts(rid: str) -> None:
+    """Every built part: accepted and exported (its STEP), then handed to Fusion for machining. One part at a time: SolidWorks exports."""
+    for part_id in [i["part_id"] for i in load_batch(rid)["items"] if i["status"] in _BUILT]:
+        with _BATCH_LOCK:
+            batch = load_batch(rid)
+            item = next(i for i in batch["items"] if i["part_id"] == part_id)
+            item["status"] = "exporting"
+            _save_batch(rid, batch)
+        update = {}
+        try:
+            job = _export_step(item["job_id"])
+            update["status"] = job["phase"]
+            if job["phase"] != "exported":
+                update["detail"] = f"the STEP was not exported: {job.get('detail') or job['phase']}"[:500]
+            elif item.get("fusion_for") != item["job_id"]:                  # this build not handed to Fusion yet
+                update.update(fusion_job=_start_machining(rid, part_id, item["job_id"]), fusion_for=item["job_id"])
+        except Exception as ex:                                                  # noqa: BLE001 - shown on the part's row
+            update.setdefault("status", _job_phase(item["job_id"]) or "build_failed")
+            update["detail"] = f"after the build: {type(ex).__name__}: {ex}"[:500]
+        with _BATCH_LOCK:
+            batch = load_batch(rid)
+            next(i for i in batch["items"] if i["part_id"] == part_id).update(update)
+            _save_batch(rid, batch)
 
 
 def _verify_and_correct(rid: str, part_id: str, llm_name=None, first: dict | None = None) -> dict | None:

@@ -17,7 +17,6 @@ const SPACES = [
   { key: "library", label: "Library", icon: "layers" },
   { key: "system", label: "System", icon: "pulse" },
 ];
-const CADS = { solidworks: "SolidWorks", fusion: "Autodesk Fusion" };
 const THEMES = ["light", "dark"];                                     // light is the default; the choice is remembered
 const stored = (k, ok, fallback) => { try { const v = localStorage.getItem(k); return ok(v) ? v : fallback; } catch (e) { return fallback; } };
 const keep = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* private window: lasts for this visit */ } };
@@ -288,7 +287,6 @@ function App() {
   const urlView = viewFromUrl();
   const [step, setStep] = useState(urlView && FLOW.find((f) => f.key === urlView)?.id || (location.hash ? 2 : 1));
   const [space, setSpace] = useState(SPACES.find((s) => s.key === urlView) ? urlView : null);
-  const [cad, setCad] = useState(() => stored("elvora.cad", (v) => CADS[v], "solidworks"));
   const [theme, setTheme] = useState(() => document.documentElement.dataset.theme === "dark" ? "dark" : "light");   // set before paint by the page's head script
   const [collapsed, setCollapsed] = useState(() => stored("elvora.sidebar", (v) => v === "1" || v === "0", "0") === "1");
   const [hasResult, setHasResult] = useState(false);
@@ -312,10 +310,6 @@ function App() {
     move(document.querySelector("#solidworks-page"), solidworks.current);
   }
   useLayoutEffect(() => { placeLegacyNodes(); });
-  useLayoutEffect(() => {
-    window.cadSystem = () => cad; document.body.dataset.cad = cad; keep("elvora.cad", cad);
-    window.dispatchEvent(new CustomEvent("cadchange", { detail: cad }));
-  }, [cad]);
   useLayoutEffect(() => { document.documentElement.dataset.theme = theme; keep("elvora.theme", theme); }, [theme]);
   useLayoutEffect(() => { document.body.classList.toggle("sb-collapsed", collapsed); keep("elvora.sidebar", collapsed ? "1" : "0"); }, [collapsed]);
   useLayoutEffect(() => { if (!space && step === 4) window.camStepOpen?.(machining.current); }, [step, space]);
@@ -367,11 +361,11 @@ function App() {
   const openDrawing = (id) => { setSpace(null); if (location.hash.slice(1) === id) { setStep(2); return; } location.hash = id; setStep(2); };
   const openProgram = (p) => { window.camStepSelect = p.part_id; openDrawing(p.result_id); setTimeout(() => { setReviewed(true); setStep(4); }, 50); };
   const newDrawing = () => { setSpace(null); setStep(1); };
-  const label = (f) => f.id === 3 ? `Build in ${CADS[cad].replace("Autodesk ", "")}` : f.label;
+  const label = (f) => f.label;
   const pageInfo = {
     1: ["Upload a drawing", "PDF or images of one design, up to six files. The AI reads views, dimensions and the title block; you review before anything is built."],
     2: ["Review the readings", "Confirm or correct what the AI read. Confident readings are grouped; the exceptions and the AI's questions come first."],
-    3: [`Build in ${CADS[cad]}`, "Every part gets a build list. You approve once; each part is built, checked against the drawing, and exported after you accept it."],
+    3: ["Build", "Every part is built, checked against the drawing and corrected. Each part's result is its STEP file, which goes on to machining by itself."],
     4: ["Machining", "Fusion reads the part, the AI recommends machine, material and tools, you confirm, and the program comes back for your approval."],
   }[step];
   const activeSpace = SPACES.find((s) => s.key === space);
@@ -395,8 +389,6 @@ function App() {
           title={s.label} onClick={() => setSpace(s.key)}><span className="sb-step"><Icon name={s.icon}/></span><span className="sb-label">{s.label}</span></button></li>)}</ul>
       </nav>
       <div className="sb-foot">
-        <label className="sb-field"><span>CAD system</span><select value={cad} onChange={(e) => setCad(e.target.value)}>
-          {Object.entries(CADS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
         <div className="sb-theme" role="group" aria-label="Theme">{THEMES.map((t) => <button key={t} type="button" aria-pressed={theme === t} onClick={() => setTheme(t)}><Icon name={t === "light" ? "sun" : "moon"}/><span className="sb-label">{t === "light" ? "Light" : "Dark"}</span></button>)}</div>
         <button type="button" className="sb-collapse" aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}>
           <Icon name="panel"/><span className="sb-label">{collapsed ? "Expand" : "Collapse"}</span></button>
@@ -445,11 +437,10 @@ function App() {
           </section>
 
           <section className={`flow-page${step === 3 ? " is-active" : ""}`} aria-label="Build, check and export">
-            {cad === "fusion" && <div className="notice" role="note">Fusion is selected: parts are still modelled in SolidWorks; machining runs in Fusion (step 4).</div>}
             <div className="workflow-slot" ref={solidworks}/>
             {phaseError && step === 3 && <div className="notice notice-bad" role="alert">{phaseError}</div>}
             <div className="flow-foot"><button className="btn-ghost" type="button" onClick={() => go(2)}><Icon name="back"/> Review</button>
-              <span className="flow-note">Nothing is built until you approve. Accept a model to unlock its export.</span>
+              <span className="flow-note">Nothing is built while the drawing is in doubt. Each built part's STEP goes to machining in Fusion by itself.</span>
               {building && <button className="btn-primary" type="button" onClick={() => go(4)}>Continue to machining <Icon name="arrow"/></button>}</div>
           </section>
 
