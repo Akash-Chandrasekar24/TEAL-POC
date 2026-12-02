@@ -106,6 +106,19 @@ function renderFiles() {
     el("span", { class: "fname", text: `${f.name} · ${(f.size / 1024).toFixed(0)} KB`, title: f.name }),
     el("button", { class: "x", "aria-label": `Remove ${f.name}`, text: "×", onclick: () => { URL.revokeObjectURL(_urls.get(f)); _urls.delete(f); state.files.splice(i, 1); renderFiles(); } }))));
   $("#run").disabled = !state.files.length;
+  showInDrop();
+}
+// the newest file, large, in the drop zone (in place of the sample drawing); clicks still open the file picker
+function showInDrop() {
+  const drop = $("#drop");
+  let pv = $("#drop-preview");
+  if (!pv) { pv = el("div", { id: "drop-preview", class: "drop-preview", "aria-hidden": "true" }); drop.append(pv); }
+  const f = state.files[state.files.length - 1];
+  drop.classList.toggle("has-file", Boolean(f));
+  if (!f) { pv.replaceChildren(); return; }
+  const n = state.files.length;
+  pv.replaceChildren(isPdf(f) ? el("iframe", { src: fileUrl(f) + "#toolbar=0&navpanes=0&view=FitH", title: "", tabindex: "-1" }) : el("img", { src: fileUrl(f), alt: "" }),
+    el("span", { class: "drop-cap", text: n > 1 ? `${f.name} · newest of ${n} files` : f.name }));
 }
 
 function addFiles(list) {
