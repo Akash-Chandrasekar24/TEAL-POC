@@ -690,7 +690,9 @@ def parts_overview(rid: str) -> dict:
                 assembly["job"] = WORKFLOW.status(batch["assembly"]["job_id"])
             except (OSError, ValueError):
                 pass
-    return {"result_id": rid, "parts": parts, "solidworks": solidworks_status(), "batch": batch, "assembly": assembly}
+    from app.agents import supervisor
+    return {"result_id": rid, "parts": parts, "solidworks": solidworks_status(), "batch": batch, "assembly": assembly,
+            "supervisor": supervisor.watch(rid)}
 
 
 # ---------------- "Build everything": prepare every build list, ONE human approval, then build part after part
@@ -750,6 +752,8 @@ def load_batch(rid):
 def _save_batch(rid, batch):
     batch["updated"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
     write_json(_batch_path(rid), batch)
+    from app.agents import supervisor
+    supervisor.note_batch(rid, batch)                                              # the main agent sees every stage change
 
 
 def start_batch(rid, llm_name=None):

@@ -19,6 +19,13 @@ def overview(req, rid):
         return req._json(404, {"error": str(ex)})
 
 
+@get(r"/api/pipeline/([0-9a-f]{12})")
+def pipeline(req, rid):
+    """The main agent's report: every part's stage from reading to G-code, and what it would step in on."""
+    from app.agents import supervisor
+    return req._json(200, {**supervisor.watch(rid), "stages": supervisor.STAGES, "people": sorted(supervisor.PEOPLE)})
+
+
 def _ids(body):
     return str(body.get("result_id", "")), str(body.get("part_id", "")), (body.get("answers") if isinstance(body.get("answers"), list) else None)
 

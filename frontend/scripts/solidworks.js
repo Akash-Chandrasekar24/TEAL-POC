@@ -126,7 +126,13 @@ function flowBox(r, data, reload, status) {
     "Answer them first: nothing is built in SolidWorks while the drawing is in doubt." }) : null;
   return el("div", { class: `batch-box flow${running ? " running" : ""}` }, head, warn, el("div", { class: "part-actions" }, start),
     rows.length ? el("ol", { class: "batch-list" }, rows) : null,
-    nextPart ? el("p", { class: "hint", text: `Next part: ${nextPart.name}` }) : null, asmLine);
+    nextPart ? el("p", { class: "hint", text: `Next part: ${nextPart.name}` }) : null, asmLine, supervisorLine(data.supervisor));
+}
+
+// The main agent's running report for the drawing (it only watches for now): shown when it sees a problem or waits for you.
+function supervisorLine(s) {
+  if (!s || !(s.problems?.length || s.waiting_for_you?.length || s.busy)) return null;
+  return el("p", { class: `supervisor-line${s.problems.length ? " bad" : ""}`, role: "status", text: `Supervisor: ${s.summary}` });
 }
 
 // The verification agent's result for a built part: printed dimensions checked on the model, shape differences, rounds of correction.
@@ -346,7 +352,7 @@ function partsPanel(r) {
       const data = await (await fetch(`/api/parts/${r.id}`)).json();
       render(data);
       clearTimeout(timer);
-      if ((["preparing", "resolving", "building", "assembling"].includes(data.batch?.phase) || ["building", "placing", "correcting"].includes(data.batch?.assembly?.status)) && state.result === r) timer = setTimeout(() => load(true), 2500);   // live progress
+      if ((["preparing", "resolving", "building", "assembling"].includes(data.batch?.phase) || data.supervisor?.busy || ["building", "placing", "correcting"].includes(data.batch?.assembly?.status)) && state.result === r) timer = setTimeout(() => load(true), 2500);   // live progress
     }
     catch (error) { host.replaceChildren(el("p", { class: "hint", text: `Could not list the parts: ${error.message}` })); }
   };

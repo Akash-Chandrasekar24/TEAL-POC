@@ -87,6 +87,12 @@ def record_fusion_job(name: str, result_id, part_id, mode: str, *, state: str | 
         for k, v in fields.items():
             if v is not None:
                 con.execute(f"UPDATE fusion_jobs SET {k}=?, updated=? WHERE name=?", (v if isinstance(v, str) else json.dumps(v, default=str), now, name))
+        row = con.execute("SELECT result_id, part_id, mode, state FROM fusion_jobs WHERE name=?", (name,)).fetchone()
+    from app.agents import supervisor                                            # the main agent sees every Fusion stage
+    stage = "configure" if confirmed is not None else "recommend" if recommendation is not None else \
+        "fusion_analyse" if row["mode"] == "analyse" else "generate_cam"
+    supervisor.note(row["result_id"], row["part_id"], stage, "confirmed" if confirmed is not None else
+                    "recommended" if recommendation is not None and state is None else row["state"])
 
 
 def fusion_jobs(result_id: str, part_id: str | None = None) -> list[dict]:
@@ -302,6 +308,8 @@ def save_program(rid: str, part_id: str, job_id: str, machine_id: str, material_
         last = con.execute("SELECT MAX(version) FROM programs WHERE result_id=? AND part_id=?", (rid, part_id)).fetchone()[0] or 0
         con.execute("INSERT INTO programs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", (rid, part_id, last + 1, job_id, machine_id, material_id, status, code,
                                                                                 json.dumps(plan) if plan is not None else None, note[:300], author[:80], None, time.time()))
+    from app.agents import supervisor
+    supervisor.note(rid, part_id, "approve", "draft")                           # a program is ready: the person approves it
     return program(rid, part_id, last + 1)
 
 
@@ -313,4 +321,6 @@ def approve_program(rid: str, part_id: str, version: int, who: str) -> dict:
     if latest["version"] != version:
         raise ValueError("Approve the latest version (a newer one was saved)")
     connect().execute("UPDATE programs SET status='approved', approved_by=? WHERE result_id=? AND part_id=? AND version=?", (who[:80], rid, part_id, version))
+    from app.agents import supervisor
+    supervisor.note(rid, part_id, "done", "approved")
     return program(rid, part_id, version)
