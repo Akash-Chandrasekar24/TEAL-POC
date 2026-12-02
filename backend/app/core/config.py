@@ -57,6 +57,7 @@ DOMO_REASONING_EFFORT = os.getenv("DOMO_REASONING_EFFORT", "high").strip().lower
 PAGE_WORKERS = max(1, int(os.getenv("PAGE_WORKERS", "4")))    # pages read side by side (each is one 1-2 min model call)
 EXTRACTION_REASONING_EFFORT = os.getenv("EXTRACTION_REASONING_EFFORT", "medium").strip().lower() or "medium"
 CAD_REASONING_EFFORT = os.getenv("CAD_REASONING_EFFORT", "high").strip().lower() or "high"
+CLARIFY_PREFETCH = os.getenv("CLARIFY_PREFETCH", "1").strip() != "0"   # draft the Review answers right after a read (tests turn it off)
 # R1/R2 only, Domo only: pages whose local OCR finds MIN..MAX text lines are "simple" and are read at SIMPLE_EFFORT instead of
 # EXTRACTION_REASONING_EFFORT. Measured on 2 sheets (plate 10 lines, support block 17): same exact-text recall, 18-29 s vs 39-62 s.
 # The dense clamp (25 lines) and pages with little or no OCR text keep the normal effort. MAX=0 switches this off.

@@ -1069,7 +1069,11 @@ function questionSpot(r, key, text) {
 
 function questionCrop(r, key, text) {
   const spot = questionSpot(r, key, text);
-  if (!spot) return null;
+  return spot ? spotFigure(spot) : null;
+}
+
+// The drawing cut to the spot a question is about, the spot outlined: { page, mark, frame, exact, whole, view } (also the SolidWorks page's part questions)
+function spotFigure(spot) {
   const { page, mark, frame, exact, whole } = spot;
   const w = frame[2] - frame[0], h = frame[3] - frame[1];
   const pad = whole ? 0 : Math.max(40, (exact && !spot.view ? 2 : 0.08) * Math.max(w, h));                 // a lone callout: show its surroundings too

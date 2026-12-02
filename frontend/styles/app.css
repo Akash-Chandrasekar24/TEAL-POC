@@ -610,6 +610,11 @@ body.chat-wide .stage-grid.review-stage{grid-template-columns:minmax(0,1fr)}
 .flow-item{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 12px;padding:6px 0;border-bottom:1px solid var(--line)}
 .flow-item span{font-size:12.5px}
 .flow-item.ok span{color:var(--ok);font-weight:700}.flow-item.bad span{color:var(--warn);font-weight:700}.flow-item.busy span{color:var(--text-3)}
+.flow-item.ask>span{color:var(--warn);font-weight:700}
+.part-questions{flex-basis:100%;margin-top:var(--s2)}
+.part-questions .q-list{display:grid;gap:var(--s3);margin:var(--s3) 0;padding:0;list-style:none}
+.pm-seg.pm-ask{background:var(--warn-mark)}
+.flow-item[data-phase="needs_answer"]>b::before{content:"?";color:var(--warn-mark);font-weight:800}
 .flow-item small{flex-basis:100%;font-size:12px;color:var(--text-3)}
 .flow-item .btn{width:auto;margin:0}
 .flow-item .cam-open{min-height:30px;padding:0 12px;font-size:12.5px}

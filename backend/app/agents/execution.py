@@ -45,7 +45,7 @@ def _alive(pid) -> bool:
 def cad_execution(job_dir: Path, operation: str, plan_hash: str, *, lock_path: Path | None = None):
     """No replay of an uncertain native action. The lock of a process that no longer exists is released (a server stopped mid-build left
     it, and every later build stopped on "already reserved"); that job's own intent record still says what was interrupted."""
-    lock = lock_path if lock_path is not None else config.PROJECT_ROOT / "storage/solidworks-execution.lock"
+    lock = lock_path if lock_path is not None else Path(os.environ.get("SOLIDWORKS_LOCK") or config.PROJECT_ROOT / "storage/solidworks-execution.lock")
     lock.parent.mkdir(parents=True, exist_ok=True)
     owner = uuid.uuid4().hex
     record = {"owner": owner, "pid": os.getpid(), "operation": operation, "plan_hash": plan_hash,

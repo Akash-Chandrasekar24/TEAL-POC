@@ -30,14 +30,47 @@ function doubtSection(r, blocked, post) {
 // ---- THE SolidWorks button: one uninterrupted flow (build lists -> AI decides any doubt -> every part built -> one assembly)
 const FLOW_ITEM = { to_prepare: "Waiting", preparing: "Writing its build list…", listed: "Build list ready", queued: "Waiting for SolidWorks", building: "Building in SolidWorks…",
   awaiting_review: "Built", accepted: "Built", exported: "Built", not_buildable: "Not built", list_failed: "Not built", build_failed: "Not built",
-  needs_human: "Not built", awaiting_fix_approval: "Not built", llm_failed: "Not built", stopped: "Stopped (server restarted)" };
+  needs_human: "Not built", awaiting_fix_approval: "Not built", llm_failed: "Not built", stopped: "Stopped (server restarted)",
+  needs_answer: "Needs your answer before SolidWorks" };
+
+// A part whose build list has doubts: every question with the spot of the drawing it is about outlined, and the designer's answer.
+// Nothing is built until every part's questions are answered (the AI never builds on its own guess).
+function partQuestions(r, it, reload) {
+  const qs = it.questions || [];
+  const cards = qs.map((q) => {
+    const page = (r.pages || []).find((p) => p.no === q.page);
+    const frame = q.box && q.mark ? [Math.min(q.box[0], q.mark[0]), Math.min(q.box[1], q.mark[1]), Math.max(q.box[2], q.mark[2]), Math.max(q.box[3], q.mark[3])] : q.box || q.mark;
+    const fig = !page || typeof spotFigure !== "function" ? null : frame
+      ? spotFigure({ page, mark: q.mark || q.box, frame, exact: Boolean(q.mark), whole: false, view: it.name })
+      : spotFigure({ page, mark: null, frame: [0, 0, page.width, page.height], exact: false, whole: true });
+    const box = el("textarea", { class: "q-input", rows: "2", maxlength: 2000, placeholder: "Your answer: the size or shape the drawing means here", "aria-label": `Answer: ${q.question.slice(0, 80)}` });
+    return { q, box, node: el("li", { class: "q-card" }, el("p", { class: "q-text", text: q.question }), fig, box) };
+  });
+  const status = el("p", { class: "hint", "aria-live": "polite" });
+  const send = el("button", { type: "button", class: "btn", text: `Send ${cards.length === 1 ? "the answer" : `the ${cards.length} answers`}`, disabled: true });
+  cards.forEach((c) => c.box.addEventListener("input", () => { send.disabled = cards.some((x) => !x.box.value.trim()); }));
+  send.addEventListener("click", async () => {
+    send.disabled = true; status.textContent = "The AI is rewriting this part's build list with your answers. This takes about a minute…";
+    try {
+      const out = await workflowRequest("/api/parts/answer", { result_id: r.id, part_id: it.part_id, llm: ($("#llm") && $("#llm").value) || r.llm,
+        answers: cards.map((c) => ({ question: c.q.question, answer: c.box.value.trim() })) });
+      status.textContent = out.status === "ready" ? "Answered: this part's build list is ready." : out.questions?.length ? "Your answers raised new questions: answer them too." : `Still not buildable: ${(out.blocking || []).join("; ").slice(0, 300)}`;
+      await reload();
+    } catch (error) { status.textContent = error.message; send.disabled = false; }
+  });
+  return el("div", { class: "part-questions" }, el("p", { class: "hint", text: `The AI is not sure about ${qs.length === 1 ? "one thing" : `${qs.length} things`} in this part. ` +
+    "Each is outlined on the drawing. Answer them; nothing is built in SolidWorks until every doubt is answered." }), el("ol", { class: "q-list" }, cards.map((c) => c.node)), send, status);
+}
 
 function flowBox(r, data, reload, status) {
   const batch = data.batch, sw = data.solidworks || {};
   const running = batch && batch.flow === "one_button" && ["preparing", "resolving", "building", "assembling"].includes(batch.phase);
   const stopped = batch?.flow === "one_button" && batch.phase === "interrupted";
-  const start = el("button", { type: "button", class: "btn build-all", text: batch?.flow === "one_button" && batch.phase === "done" ? "Build in SolidWorks again" : stopped ? "Continue: build in SolidWorks" : "Build in SolidWorks",
-    disabled: running || !sw.ready });
+  const waiting = batch?.flow === "one_button" && batch.phase === "waiting_for_answers";
+  const asking = (batch?.flow === "one_button" ? batch.items || [] : []).filter((it) => it.status === "needs_answer");
+  const unanswered = r.openQuestions || 0;
+  const start = el("button", { type: "button", class: "btn build-all", text: batch?.flow === "one_button" && batch.phase === "done" ? "Build in SolidWorks again" : stopped || waiting ? "Continue: build in SolidWorks" : "Build in SolidWorks",
+    disabled: running || !sw.ready || asking.length > 0 || unanswered > 0 });
   start.addEventListener("click", async () => {
     start.disabled = true;
     // "again" on a finished drawing rebuilds everything in SolidWorks; the first build may reuse a finished build of the same drawing
@@ -46,7 +79,7 @@ function flowBox(r, data, reload, status) {
     catch (error) { status.textContent = error.message; start.disabled = false; }
   });
   const items = (batch?.flow === "one_button" ? batch.items : []) || [];
-  const phaseOf = (it) => { const ph = ["to_prepare", "preparing", "listed", "queued", "building"].includes(it.status) ? it.status : it.job?.phase || it.status; return stopped && ["to_prepare", "preparing", "listed", "queued", "building"].includes(ph) ? "stopped" : ph; };
+  const phaseOf = (it) => { const ph = ["to_prepare", "preparing", "listed", "queued", "building", "needs_answer"].includes(it.status) ? it.status : it.job?.phase || it.status; return stopped && ["to_prepare", "preparing", "listed", "queued", "building"].includes(ph) ? "stopped" : ph; };
   const built = items.filter((it) => ["awaiting_review", "accepted", "exported"].includes(phaseOf(it)));
   const rows = items.map((it) => {
     const ph = phaseOf(it), ok = ["awaiting_review", "accepted", "exported"].includes(ph), bad = FLOW_ITEM[ph] === "Not built";
@@ -58,6 +91,7 @@ function flowBox(r, data, reload, status) {
     if (it.job_id && ph !== "building") row.append(el("button", { type: "button", class: "m-link", text: r.liveOpen === it.job_id ? "Hide the build log" : "Show the build log",
       onclick: () => { r.liveOpen = r.liveOpen === it.job_id ? null : it.job_id; reload(); } }));
     if (it.job_id && (ph === "building" || r.liveOpen === it.job_id)) row.append(livePanel(r, it.job_id, ph === "building"));   // what SolidWorks is doing now
+    if (ph === "needs_answer") { row.classList.replace("busy", "ask"); row.append(partQuestions(r, it, reload)); }
     if (ok) {                                                                  // machining: tools and G-code, the studio's step 4
       row.append(el("button", { type: "button", class: "btn secondary small cam-open", text: "Machining: tools and G-code →",
         onclick: () => { window.camStepSelect = it.part_id; window.studioNavigate?.(4); window.camStepOpen?.(document.querySelector(".machining-slot")); } }));
@@ -73,7 +107,7 @@ function flowBox(r, data, reload, status) {
       ["awaiting_review", "accepted", "exported"].includes(asm.status) ? "Assembly built: one SolidWorks file for the whole drawing" : `Assembly not built: ${(asm.detail || asm.status).slice(0, 220)}` }) : null;
   const doneN = items.filter((it) => !["to_prepare", "preparing", "listed", "queued", "building"].includes(phaseOf(it))).length;
   // the part meter: one segment per part (built, being built, writing its list, waiting), animated while the run goes on
-  const meterState = (it) => { const ph = phaseOf(it); return ["awaiting_review", "accepted", "exported"].includes(ph) ? "built" : ph === "building" ? "building"
+  const meterState = (it) => { const ph = phaseOf(it); return ["awaiting_review", "accepted", "exported"].includes(ph) ? "built" : ph === "needs_answer" ? "ask" : ph === "building" ? "building"
     : ph === "preparing" ? "preparing" : FLOW_ITEM[ph] === "Not built" ? "failed" : "waiting"; };
   const meter = running && items.length ? el("div", { class: "part-meter", role: "img", "aria-label": `${doneN} of ${items.length} parts done` },
     ...items.map((it) => el("span", { class: `pm-seg pm-${meterState(it)}`, title: `${it.name}: ${FLOW_ITEM[phaseOf(it)] || phaseOf(it)}` }))) : null;
@@ -82,10 +116,11 @@ function flowBox(r, data, reload, status) {
     : el("p", { class: "hint", text: !sw.ready ? `SolidWorks is not ready: ${sw.detail || ""}` : batch?.flow === "one_button" && batch.phase === "done"
       ? `Done: ${built.length} of ${items.length} part${items.length === 1 ? "" : "s"} built.${batch.error ? " " + batch.error : ""}`
       : stopped ? "The last run stopped because the server restarted. Press Continue: parts already built are kept, the rest are built now."
-      : "One click builds the whole drawing: the build steps for every part, the parts in SolidWorks and, for several parts, one assembly. No further questions: the doubts were settled on the Review page." });
-  const unanswered = r.openQuestions || 0;
-  const warn = unanswered && !running ? el("p", { class: "flow-warn", text: `${unanswered} open question${unanswered === 1 ? " was" : "s were"} not answered on the Review page. ` +
-    "The AI will decide them, so the final model may not match the drawing's measurements there." }) : null;
+      : waiting ? (asking.length ? `Waiting for your answers: ${asking.length} part${asking.length === 1 ? " has" : "s have"} doubts (below). Nothing goes to SolidWorks until every doubt is answered.`
+        : "Every doubt is answered. Press Continue to build in SolidWorks.")
+      : "One click builds the whole drawing: the build steps for every part, the parts in SolidWorks and, for several parts, one assembly. If the AI is unsure of anything, it stops and asks you first." });
+  const warn = unanswered && !running ? el("p", { class: "flow-warn", text: `${unanswered} open question${unanswered === 1 ? " is" : "s are"} not answered on the Review page. ` +
+    "Answer them first: nothing is built in SolidWorks while the drawing is in doubt." }) : null;
   return el("div", { class: `batch-box flow${running ? " running" : ""}` }, head, warn, el("div", { class: "part-actions" }, start),
     rows.length ? el("ol", { class: "batch-list" }, rows) : null,
     nextPart ? el("p", { class: "hint", text: `Next part: ${nextPart.name}` }) : null, asmLine);

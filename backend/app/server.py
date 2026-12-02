@@ -199,6 +199,8 @@ def run(rid: str, files: list[dict], llm_name: str | None, read: bool, *, workfl
                  tokens=result["tokens"], dims=sum(len(p["read"]["dims"]) for p in out_pages if p["read"]))
         RESULTS.mkdir(parents=True, exist_ok=True)
         (RESULTS / f"{rid}.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+        if read and workflow and strategy == "legacy" and config.CLARIFY_PREFETCH:
+            _CLARIFY_POOL.submit(_prefetch_clarify, rid, llm_name)
         if strategy != "legacy":
             from app.domain.perception.evidence import EvidenceStore
             import io
@@ -423,6 +425,19 @@ def chat_question(rid,source_hash,model_hash,text,target="note"):
     return {"entry":entry,"history":history,"review_hash":model.digest()}
 
 
+CLARIFY_EFFORT = "low"          # short answers to listed questions: low effort; "medium" took 3-150 s (median 10.6 s, 50 runs)
+_CLARIFY_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="clarify-prefetch")
+
+
+def _prefetch_clarify(rid, llm_name=None):
+    """Draft the answers right after the drawing is read, so 'Let AI suggest answers' is answered from the cache at once (a click while
+    this still runs waits for it in the cache, it does not ask again). Nothing is saved: the reviewer still accepts each answer."""
+    try:
+        clarify_suggestions(rid, llm_name)
+    except Exception as ex:                                     # the click asks again and shows the error
+        print(f"clarify prefetch {rid}: {type(ex).__name__}: {str(ex)[:200]}", flush=True)
+
+
 def clarify_suggestions(rid: str, llm_name=None, client=None) -> dict:
     """AI-drafted answers to the open clarification questions. Proposals only: nothing is saved until the reviewer accepts each one."""
     from app.domain.drawing.clarify import open_questions
@@ -435,7 +450,7 @@ def clarify_suggestions(rid: str, llm_name=None, client=None) -> dict:
     attempt = uuid.uuid4().hex[:12]
     with trace.run(attempt, RUNS / attempt, save_files=config.TRACE_FILES, workflow="clarification_suggestions", drawing_result=rid):
         supervisor = Orchestrator(extraction=ExtractionAgent(client if client is not None else make_client(llm_name or result.get("llm") or config.WORKER_LLM_PROVIDER,
-                                                                                                          reasoning_effort=config.EXTRACTION_REASONING_EFFORT)))
+                                                                                                          reasoning_effort=CLARIFY_EFFORT)))
         out, calls = [], 0
         try:
             for page in model.pages:
@@ -739,8 +754,7 @@ def start_batch(rid, llm_name=None):
     """Step 1 of "Build everything": write a build list for every part that has none (AI), then wait for the human's single approval."""
     from app.services.parts import detect_parts, latest_lists
     result = result_with_design(rid)
-    if any("human review required" in q or "confirm this" in q for q in result["drawing_model"].get("issues", [])):
-        raise ValueError("Approve the measurements on the Review step first")
+    _refuse_doubtful(result)
     with _BATCH_LOCK:
         current = load_batch(rid)
         if current and current.get("phase") in ("preparing", "building") and current["id"] in _ACTIVE:
@@ -1039,14 +1053,84 @@ def cam_action(body: dict, llm_name=None) -> dict:
     raise ValueError("Unknown machining action")
 
 
+def _drawing_doubts(result) -> list[str]:
+    """Every open doubt about the drawing itself: measurements waiting for the reviewer and clarification questions not answered yet."""
+    from app.domain.drawing.clarify import open_questions
+    model = DrawingModel.model_validate(result["drawing_model"])
+    return [q for q in model.issues if "human review required" in q or "confirm this" in q] + [q["question"] for q in open_questions(result, model)]
+
+
+def _refuse_doubtful(result):
+    """STRICT: nothing goes to SolidWorks while the drawing is in doubt; the reviewer answers every doubt on the Review page first."""
+    doubts = _drawing_doubts(result)
+    if doubts:
+        many = len(doubts) > 1
+        raise ValueError(f"{len(doubts)} doubt{'s' if many else ''} about the drawing {'are' if many else 'is'} still open: answer "
+                         f"{'them' if many else 'it'} on the Review page first. Nothing is built in SolidWorks while the drawing is in doubt. "
+                         f"First: {doubts[0][:200]}")
+
+
+def _list_doubts(art) -> list[str]:
+    """The build list's own doubts: the AI's questions and the sizes it marked uncertain."""
+    draft = (art or {}).get("draft") or {}
+    return [str(q) for q in draft.get("needs_human") or []] + [
+        f"{it.get('id')} ({str(it.get('feature', '')).replace('_', ' ')}, printed {it.get('printed') or 'nothing'}): "
+        f"{it.get('note') or it.get('derived_from') or 'this size is uncertain'}"
+        for it in draft.get("items") or [] if isinstance(it, dict) and it.get("uncertain")]
+
+
+def _list_questions(result, part_id, art) -> list[dict]:
+    """The list's doubts as questions for the designer, each pointing at the spot of the drawing it is about: the part's views (box) and,
+    when the question names a printed value found once there, that callout (mark)."""
+    from app.domain.drawing.clarify import question_mark
+    from app.services.parts import detect_parts
+    part = next((p for p in detect_parts(result) if p["id"] == part_id), {})
+    out = []
+    for i, text in enumerate(_list_doubts(art), 1):
+        spot = {"page": None, "box": None, "mark": None}
+        for page in result["pages"]:
+            boxes = [v["box"] for v in part.get("views", []) if v["page"] == page["no"] and v.get("box")]
+            area = [min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes)] if boxes else None
+            mark = question_mark(page, text, area)
+            if mark:
+                inside = [b for b in boxes if b[0] - 5 <= mark[0] and b[1] - 5 <= mark[1] and b[2] + 5 >= mark[2] and b[3] + 5 >= mark[3]]
+                spot = {"page": page["no"], "box": inside[0] if inside else area, "mark": mark}
+                break
+            if spot["page"] is None and area:
+                spot = {"page": page["no"], "box": area, "mark": None}
+        out.append({"key": f"{part_id}.q{i}", "question": text, **spot})
+    return out
+
+
+def answer_part_doubts(rid, part_id, answers, llm_name=None) -> dict:
+    """The designer answered a part's doubts on the SolidWorks page: the AI rewrites the build list WITH the answers (the earlier list is its
+    base). A list that still has doubts asks again; nothing is built here."""
+    if not isinstance(answers, list) or not answers or not all(
+            isinstance(a, dict) and str(a.get("question", "")).strip() and str(a.get("answer", "")).strip() for a in answers):
+        raise ValueError("Answer every question of this part")
+    answers = [{"question": str(a["question"])[:2000], "answer": str(a["answer"])[:2000]} for a in answers]
+    result = result_with_design(rid)
+    art = create_part_list(rid, part_id, llm_name, answers=answers)
+    ready = art["check"]["status"] == "ready"
+    questions = _list_questions(result, part_id, art) if not ready and _list_doubts(art) else []
+    with _BATCH_LOCK:
+        batch = load_batch(rid)
+        for item in (batch or {}).get("items", []):
+            if item["part_id"] == part_id:
+                item.update(status="listed" if ready else "needs_answer" if questions else "not_buildable", list_id=art["id"], questions=questions,
+                            detail="" if ready or questions else "; ".join(art["check"]["blocking"])[:600])
+        if batch:
+            _save_batch(rid, batch)
+    return {"part_id": part_id, "status": art["check"]["status"], "questions": questions, "blocking": art["check"]["blocking"]}
+
+
 def build_in_solidworks(rid, llm_name=None, again=False):
     """THE button: one uninterrupted flow for the whole drawing. The designer settled the doubts on the Review page and pressed it, which is
-    the approval: build lists for every part (AI) -> the AI decides any remaining doubt -> every part is built in SolidWorks (one already
+    the approval: build lists for every part (AI) -> any doubt left in a list is asked (STRICT: never guessed) -> every part is built in SolidWorks (one already
     built from the same list is reused, not rebuilt) -> when several parts were built, they are placed and built as ONE assembly."""
     from app.services.parts import detect_parts, solidworks_status
     result = result_with_design(rid)
-    if any("human review required" in q or "confirm this" in q for q in result["drawing_model"].get("issues", [])):
-        raise ValueError("Approve the measurements on the Review step first")
+    _refuse_doubtful(result)
     with _BATCH_LOCK:
         current = load_batch(rid)
         if current and current.get("phase") in ("preparing", "resolving", "building", "assembling") and current["id"] in _ACTIVE:
@@ -1080,6 +1164,7 @@ def build_in_solidworks(rid, llm_name=None, again=False):
 def _one_flow(rid, bid, llm_name):
     from app.services.parts import latest_lists
     batch = load_batch(rid)
+    result = result_with_design(rid)
 
     def save(**kw):
         with _BATCH_LOCK:
@@ -1107,18 +1192,15 @@ def _one_flow(rid, bid, llm_name):
                         art = create_part_list(rid, item["part_id"], llm_name, answers=[
                             {"question": "The offline checker refused your build list. Fix exactly this and keep everything else",
                              "answer": "; ".join(fresh["blocking"])[:3000]}])
-                if art["check"]["status"] != "ready":
-                    if _only_doubts(art):
-                        art = _decide_doubts(rid, item["part_id"], llm_name, art)
-                    else:
-                        art = create_part_list(rid, item["part_id"], llm_name, answers=_ai_decides(art), work_it_out=True)
-                        wrong = [b for b in art["check"]["blocking"] if not _DOUBTS_ONLY.search(b)]
-                        if wrong or not art["draft"].get("items"):           # the checker refused it: one retry with its words
-                            fix = [{"question": "The offline checker refused your last build list. Fix exactly this and keep everything else",
-                                    "answer": "; ".join(wrong) or "the list had no 3D steps"}]
-                            art = create_part_list(rid, item["part_id"], llm_name, answers=_ai_decides(art) + fix, work_it_out=True)
-                        if _only_doubts(art):                                    # rewritten WITH the decide answers already: confirm
-                            art = confirm_part_list(rid, item["part_id"], _ai_decides(art))
+                # STRICT: a list the AI is not sure of is never built on its guess. Its geometry errors are the AI's to fix (the checker's
+                # words); its doubts about the drawing go to the designer, each pointing at its spot on the drawing.
+                wrong = [b for b in art["check"]["blocking"] if not _DOUBTS_ONLY.search(b) and not (b == "the list has no items" and _list_doubts(art))]
+                if art["check"]["status"] != "ready" and wrong:
+                    art = create_part_list(rid, item["part_id"], llm_name, answers=[
+                        {"question": "The offline checker refused your build list. Fix exactly this and keep everything else", "answer": "; ".join(wrong)[:3000]}])
+                if art["check"]["status"] != "ready" and _list_doubts(art):
+                    mark(item, status="needs_answer", list_id=art["id"], questions=_list_questions(result, item["part_id"], art))
+                    return
                 if art["check"]["status"] == "ready":
                     mark(item, status="listed", list_id=art["id"], accepted_gaps=[u["id"] for u in art["check"]["unsupported"]])
                 else:
@@ -1128,6 +1210,10 @@ def _one_flow(rid, bid, llm_name):
 
         with ThreadPoolExecutor(max_workers=_PREP_WORKERS, thread_name_prefix="one-flow") as pool:
             list(pool.map(one, batch["items"]))
+        if any(item["status"] == "needs_answer" for item in batch["items"]):      # nothing goes to SolidWorks until every doubt is answered
+            save(phase="waiting_for_answers")
+            _ACTIVE.discard(bid)
+            return
         for item in batch["items"]:                                              # built before from the same list: keep it, do not rebuild
             if item["status"] == "listed":
                 if not batch.get("again") and item.get("job_id") and item.get("built_list") == item["list_id"] and _job_phase(item["job_id"]) in _BUILT:
@@ -1216,9 +1302,7 @@ def _rebuild_part(rid: str, part_id: str, message: str, llm_name=None, why: str 
                                                              "the parts it is assembled with. Correct the build list so it does; keep every other item"),
                                                              "answer": answer[:3000]}])
     name = art.get("part", {}).get("name", part_id)
-    if art["check"]["status"] != "ready" and _only_doubts(art):                 # as the one-button flow: the AI decides its own questions
-        art = _decide_doubts(rid, part_id, llm_name, art)
-    if art["check"]["status"] != "ready":
+    if art["check"]["status"] != "ready":                                       # STRICT: doubts go to the designer, never to a guess
         return f"{name}: the corrected build list was refused: {'; '.join(art['check']['blocking'])[:300]}"
     from app.services.review import close_saved_app_documents
     close_saved_app_documents()                                                 # the edit before it may have left its part open
@@ -1399,19 +1483,27 @@ def _build_each(rid):
             continue
         item["status"] = "building"
         _save_batch(rid, batch)
-        try:
-            # the last run's assembly stays open in SolidWorks (unsaved), and a part build refuses to start beside it: an engine's piston
-            # and rod were "not built" and the assembly went ahead without them. Close this app's own leftovers, never anyone else's.
-            close_saved_app_documents()
-            job = WORKFLOW.create(rid, item["list_id"])
-            _hand_drawing_to_agent(rid, item["part_id"], job["id"])
-            item["job_id"] = job["id"]                                           # the page shows this build's live progress
-            _save_batch(rid, batch)
-            job = WORKFLOW.action(job["id"], job["revision"], "build", accepted_gaps=item["accepted_gaps"])
-            job = _no_pause(job)
-            item.update(status=job["phase"], job_id=job["id"], detail=job.get("detail") or "")
-        except Exception as ex:                                                  # noqa: BLE001
-            item.update(status="build_failed", detail=f"{type(ex).__name__}: {ex}")
+        # A part that fails is built once more as a fresh job before the assembly goes on without it: SolidWorks refuses a step now and then
+        # for no reason in the list (an engine's piston: "AXIS_NOT_FOUND" on the revolve that built from the SAME list the run before).
+        for attempt in range(2):
+            try:
+                # the last run's assembly stays open in SolidWorks (unsaved), and a part build refuses to start beside it: an engine's piston
+                # and rod were "not built" and the assembly went ahead without them. Close this app's own leftovers, never anyone else's.
+                close_saved_app_documents()
+                job = WORKFLOW.create(rid, item["list_id"])
+                _hand_drawing_to_agent(rid, item["part_id"], job["id"])
+                item["job_id"] = job["id"]                                       # the page shows this build's live progress
+                _save_batch(rid, batch)
+                job = WORKFLOW.action(job["id"], job["revision"], "build", accepted_gaps=item["accepted_gaps"])
+                job = _no_pause(job)
+                item.update(status=job["phase"], job_id=job["id"], detail=job.get("detail") or "")
+            except Exception as ex:                                              # noqa: BLE001
+                item.update(status="build_failed", detail=f"{type(ex).__name__}: {ex}")
+            if item["status"] in _BUILT:
+                break
+            if attempt == 0:
+                item["detail"] = f"built again after: {item.get('detail', '')}"[:500]
+                _save_batch(rid, batch)
         _save_batch(rid, batch)
         if item["status"] in _BUILT and checks:
             first[item["part_id"]] = checks.submit(_verify_once, rid, item["part_id"], batch.get("llm"))

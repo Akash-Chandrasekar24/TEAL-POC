@@ -41,6 +41,12 @@ def upload(req, body, llm, rid):
     return req._json(200, server.upload_part_list(rid, pid, body.get("list")))
 
 
+@post(r"/api/parts/answer", origin="Answer from the drawing workspace")
+def answer(req, body, llm, rid):
+    """The designer's answers to one part's doubts (the SolidWorks page): its build list is rewritten with them; nothing is built here."""
+    return req._json(200, server.answer_part_doubts(str(body.get("result_id", "")), str(body.get("part_id", "")), body.get("answers"), llm))
+
+
 @post(r"/api/parts/ai-resolve", origin=FROM_WORKSPACE)
 def ai_resolve(req, body, llm, rid):
     ids = body.get("part_ids") if isinstance(body.get("part_ids"), list) else []
