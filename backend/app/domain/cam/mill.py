@@ -370,7 +370,8 @@ def _hole_ops(drilled, ctx, top, warn) -> list[dict]:
         return ops
     sp = ctx.get("spot")
     if sp:
-        ops.append({"kind": "spot", "title": f"Spot-drill {len(drilled)} hole(s), 90 deg", "tool": sp["tool"], **_speeds(sp["cv"]),
+        ops.append({"kind": "spot", "title": f"Spot-drill {len(drilled)} hole(s), 90 deg", "tool": sp["tool"], **_speeds(sp["cv"]), "cycle": "spot",
+                    "holes": [_hole(h, h["entry"] - h["bottom"]) for h in drilled],
                     "moves": [{"t": "cycle", "kind": "spot", "pts": [[h["x"], h["y"]]],
                                "z": round(h["entry"] - min(h["drill"]["tool"]["diameter"] / 2 + 0.1, sp["tool"]["diameter"] / 2 - 0.2), 3),
                                "r": h["entry"] + 2, "clear": top + CLEAR, "f": sp["cv"]["feed"]} for h in drilled]})
@@ -381,6 +382,7 @@ def _hole_ops(drilled, ctx, top, warn) -> list[dict]:
         peck = (h["entry"] - bottom) > 3 * D
         ops.append({"kind": "drill", "title": f"{'Peck-drill' if peck else 'Drill'} D{D:g} at X{h['x']:.2f} Y{h['y']:.2f}"
                     + (" (tap drill)" if h["action"] == "tap" else ""), "tool": dr["tool"], **_speeds(dr["cv"]),
+                    "cycle": "peck" if peck else "drill", "q": D, "hole": _hole(h, h["entry"] - bottom),
                     "moves": [{"t": "cycle", "kind": "peck" if peck else "drill", "pts": [[h["x"], h["y"]]], "z": round(bottom, 3),
                                "r": h["entry"] + 2, "q": D, "clear": top + CLEAR, "f": dr["cv"]["feed"]}]})
         if not h["through"]:
@@ -392,9 +394,16 @@ def _hole_ops(drilled, ctx, top, warn) -> list[dict]:
         p = tp["tool"]["pitch"]
         bottom = (h["bottom"] - 1.5 * p) if h["through"] else h["bottom"] + 2 * p
         ops.append({"kind": "tap", "title": f"Tap {tp['tool']['name']} at X{h['x']:.2f} Y{h['y']:.2f}", "tool": tp["tool"], **_speeds(tp["cv"]),
+                    "cycle": "tap", "pitch": p, "hole": _hole(h, h["entry"] - bottom),
                     "moves": [{"t": "cycle", "kind": "tap", "pts": [[h["x"], h["y"]]], "z": round(bottom, 3), "r": h["entry"] + 3,
                                "clear": top + CLEAR, "pitch": p, "f": tp["cv"]["feed"]}]})
     return ops
+
+
+def _hole(h: dict, depth: float) -> dict:
+    """The hole an operation makes, as the model has it (diameter, where, how deep, through or blind): what another CAM tool needs to find it."""
+    return {"d": round(float(h["d"]), 3), "x": round(float(h["x"]), 3), "y": round(float(h["y"]), 3), "depth": round(float(depth), 3),
+            "through": bool(h["through"])}
 
 
 def _speeds(cv: dict) -> dict:

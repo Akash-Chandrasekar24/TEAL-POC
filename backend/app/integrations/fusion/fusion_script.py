@@ -15,6 +15,10 @@ R = {"steps": [], "strategies": [], "nc": None}
 
 
 def step(name, fn):
+    if os.path.exists(os.path.join(HERE, "cancel")):                           # the person cancelled: no further steps
+        R["cancelled"] = True
+        R["steps"].append({"step": name, "ok": False, "error": "cancelled"})
+        return None
     try:
         out = fn()
         R["steps"].append({"step": name, "ok": True})
@@ -88,8 +92,13 @@ def find_tool(lib, t):
         d = tool.parameters.itemByName("tool_diameter").value.value * 10          # library units are cm
         if ty == t["type"] and t["diameter"] and abs(d - t["diameter"]) < 0.01:
             return tool
+    geo = {"DC": t["diameter"], "NOF": t["flutes"] or 2, "LCF": t["flute_length"], "OAL": t["overall_length"], "RE": t["corner_radius"]}
+    if t.get("pitch"):
+        geo["TP"] = t["pitch"]                                                  # thread pitch (taps)
+    if t["type"].startswith("turning"):
+        geo = {"RE": t["corner_radius"]}                                        # a turning insert: its nose radius; Fusion fills the rest
     data = {"type": t["type"], "unit": "millimeters", "description": t["name"], "post-process": {"number": t["number"]},
-            "geometry": {"DC": t["diameter"], "NOF": t["flutes"] or 2, "LCF": t["flute_length"], "OAL": t["overall_length"], "RE": t["corner_radius"]}}
+            "geometry": {k: v for k, v in geo.items() if v is not None}}
     return adsk.cam.Tool.createFromJson(json.dumps(data))
 
 
@@ -179,6 +188,69 @@ def select_pockets(op, faces):
     pv.applyCurveSelections(chains)
 
 
+def set_choice(params, name, values):
+    """An enum parameter: the first of these values this Fusion accepts (ids differ between builds)."""
+    err = None
+    for v in values:
+        try:
+            return setp(params, name, v, enum=True)
+        except Exception as e:
+            err = e
+    raise RuntimeError(f"{name}: none of {values} accepted ({err})")
+
+
+def select_silhouette(op, body):
+    """A 2D contour's geometry: the part's outline seen from the setup's top (a silhouette selection), so the walls are what is finished."""
+    pv = op.parameters.itemByName("contours").value
+    chains = pv.getCurveSelections()
+    sel = chains.createNewSilhouetteSelection()
+    sel.inputGeometry = [body]
+    sel.loopType = adsk.cam.LoopTypes.OnlyOutsideLoops
+    sel.sideType = adsk.cam.SideTypes.AlwaysOutsideSideType
+    pv.applyCurveSelections(chains)
+
+
+def face_up(body, up):
+    """The biggest planar face whose outward normal points `up` (+z, -x, ...): the top of the part on that side, used as the WCS Z axis."""
+    axis = AXES[up[1]]
+    sign = 1 if up[0] == "+" else -1
+    want = adsk.core.Vector3D.create(sign * axis[0], sign * axis[1], sign * axis[2])
+    best = None
+    for f in body.faces:
+        if f.geometry.objectType != adsk.core.Plane.classType():
+            continue
+        r = f.evaluator.getNormalAtPoint(f.pointOnFace)
+        n = r[1] if isinstance(r, tuple) else r
+        if n.isParallelTo(want) and n.dotProduct(want) > 0 and (best is None or f.area > best.area):
+            best = f
+    if best is None:
+        raise RuntimeError(f"no flat face points {up}: set this setup's WCS by hand")
+    return best
+
+
+def orient(su, body, up):
+    """Turn the setup's WCS so its Z axis is `up` (the face that points up on this side, or the spindle axis), X along a straight edge."""
+    pr = su.parameters
+    top = face_up(body, up)
+    edge = next((e for e in top.edges if e.geometry.objectType == adsk.core.Line3D.classType()), None)
+    set_choice(pr, "wcs_orientation_mode", ["axesZX", "selectZAxisXAxis", "axesZ"])
+    pr.itemByName("wcs_orientation_axisZ").value.value = [top]
+    if edge is not None:
+        pr.itemByName("wcs_orientation_axisX").value.value = [edge]
+
+
+def op_messages(op):
+    """What Fusion says about one operation after generating it (warnings such as a tool too short or a collision, and errors)."""
+    out = []
+    for flag, text in (("hasWarning", "warning"), ("hasError", "error")):
+        try:
+            if getattr(op, flag):
+                out.append({"op": str(op.name), "level": text, "text": str(getattr(op, text))[:500]})
+        except Exception:
+            pass
+    return out
+
+
 def run(context):
     run_job(HERE)
 
@@ -187,6 +259,7 @@ def run_job(folder, quiet=False):
     """Build, generate and post the job in `folder` (job.json + the STEP); result.json and the NC file are written there."""
     global HERE
     HERE = folder
+    R.clear()
     R.update(steps=[], strategies=[], nc=None)
     app = adsk.core.Application.get()
     ui = app.userInterface
@@ -209,29 +282,37 @@ def run_job(folder, quiet=False):
     lib = adsk.cam.CAMManager.get().libraryManager.toolLibraries.toolLibraryAtURL(
         adsk.core.URL.create("systemlibraryroot://Samples/Milling Tools (Metric).json"))
     ops_made, setups = [], {}
+    turning = job.get("process") == "turning"
+    for item in job.get("skipped", []):                                         # operations with no Fusion equivalent: reported, never dropped quietly
+        R["steps"].append({"step": f"operation: {item['title']}", "ok": False, "error": f"not sent to Fusion: {item['why']}"})
+    R["skipped"] = job.get("skipped", [])
     for s in job["setups"]:
         def make_setup(s=s):
-            si = cam.setups.createInput(adsk.cam.OperationTypes.MillingOperation)
+            si = cam.setups.createInput(adsk.cam.OperationTypes.TurningOperation if turning else adsk.cam.OperationTypes.MillingOperation)
             si.models = [body]
             su = cam.setups.add(si)
             su.name = s["title"]
-            su.stockMode = adsk.cam.SetupStockModes.RelativeBoxStock
             pr = su.parameters
             st = job["stock"]
-            step("stock mode", lambda: setp(pr, "job_stockMode", "default", enum=True))          # 'default' = relative size box (verified on Fusion 2705)
-            step("stock offset sides", lambda: setp_any(pr, ("job_stockOffset", "job_stockOffsetSides"), f"{st['side']} mm"))
-            step("stock offset top", lambda: setp(pr, "job_stockOffsetTop", f"{st['top']} mm"))
-            step("stock offset bottom", lambda: setp(pr, "job_stockOffsetBottom", f"{st['bottom']} mm"))
+            if turning:
+                step("stock: relative cylinder", lambda: setp(pr, "job_stockMode", "relativecylinder", enum=True))
+                step("stock offset sides", lambda: setp_any(pr, ("job_stockOffset", "job_stockOffsetSides"), f"{st['side']} mm"))
+            else:
+                su.stockMode = adsk.cam.SetupStockModes.RelativeBoxStock
+                step("stock mode", lambda: setp(pr, "job_stockMode", "default", enum=True))      # 'default' = relative size box (verified on Fusion 2705)
+                step("stock offset sides", lambda: setp_any(pr, ("job_stockOffset", "job_stockOffsetSides"), f"{st['side']} mm"))
+                step("stock offset top", lambda: setp(pr, "job_stockOffsetTop", f"{st['top']} mm"))
+                step("stock offset bottom", lambda: setp(pr, "job_stockOffsetBottom", f"{st['bottom']} mm"))
+            if s["up"] != "+z" or turning:                                      # Z along the side that points up / along the spindle
+                step(f"setup {s['id']}: WCS Z axis {s['up']}", lambda: orient(su, body, s["up"]))
             setp(pr, "wcs_origin_mode", "modelPoint")
             setp(pr, "wcs_origin_boxPoint", job["wcs_box_point"])
             return su
         setups[s["id"]] = step(f"setup {s['id']}: {s['title']}", make_setup)
-        if s["up"] != "+z":                                                       # needs the WCS turned: Fusion's orientation parameters differ by version
-            R["steps"].append({"step": f"setup {s['id']} orientation ({s['up']} up)", "ok": False,
-                               "error": "not set by this script yet: turn the WCS in Fusion (Setup > WCS > Orientation) to the face that points up"})
     for o in job["ops"]:
         su = setups.get(o["setup"])
         if not su:
+            R["steps"].append({"step": f"operation: {o['title']}", "ok": False, "error": f"setup {o['setup']} was not made"})
             continue
 
         def make_op(o=o, su=su):
@@ -242,23 +323,32 @@ def run_job(folder, quiet=False):
             oi.tool = find_tool(lib, o["tool"])
             oi.displayName = o["title"]
             op = su.operations.add(oi)
+            pr = op.parameters
             if o.get("rpm"):
-                step(f"{o['title']}: spindle speed", lambda: setp(op.parameters, "tool_spindleSpeed", o["rpm"]))
+                step(f"{o['title']}: spindle speed", lambda: setp(pr, "tool_spindleSpeed", o["rpm"]))
             if o.get("feed"):
-                step(f"{o['title']}: cutting feed", lambda: setp(op.parameters, "tool_feedCutting", o["feed"]))
+                step(f"{o['title']}: cutting feed", lambda: setp(pr, "tool_feedCutting", o["feed"]))
             if o.get("coolant"):
-                step(f"{o['title']}: coolant", lambda: setp(op.parameters, "tool_coolant", o["coolant"], enum=True))
+                step(f"{o['title']}: coolant", lambda: setp(pr, "tool_coolant", o["coolant"], enum=True))
+            if o.get("cycles"):                                                 # drilling / peck / tapping / bore milling
+                step(f"{o['title']}: cycle {o['cycles'][0]}", lambda: set_choice(pr, "cycleType", o["cycles"]))
+            if o.get("peck_mm"):
+                step(f"{o['title']}: peck {o['peck_mm']:g} mm", lambda: setp_any(pr, ("incrementalDepth", "pecking_depth"), f"{o['peck_mm']} mm"))
             up = next(s["up"] for s in job["setups"] if s["id"] == o["setup"])
-            if o["kind"] == "rough" and op.parameters.itemByName("pockets") is not None:      # a 2D strategy: machine the recognised pockets
+            if o["kind"] == "rough" and pr.itemByName("pockets") is not None:  # a 2D strategy: machine the recognised pockets
                 floors = pocket_bottoms(body, up)
                 if floors:
                     step(f"{o['title']}: recognised pockets", lambda: select_pockets(op, floors))
+            if o.get("geometry") == "silhouette":
+                if pr.itemByName("contours") is None:
+                    raise RuntimeError(f"strategy {ok[0]} takes no contour: its geometry would be Fusion's default")
+                step(f"{o['title']}: the part's outline", lambda: select_silhouette(op, body))
             if o.get("hole_diameter") or o["kind"] == "spot":
                 faces = hole_faces(body, o.get("hole_diameter"), up)
                 if not faces:
                     raise RuntimeError(f"no hole of D{o['hole_diameter']:g} found in the model" if o.get("hole_diameter") else "no hole found in the model")
-                setp(op.parameters, "holeMode", "selectedFaces")
-                op.parameters.itemByName("holeFaces").value.value = faces
+                setp(pr, "holeMode", "selectedFaces")
+                pr.itemByName("holeFaces").value.value = faces
             return op
         op = step(f"operation: {o['title']}", make_op)
         if op:
@@ -266,10 +356,11 @@ def run_job(folder, quiet=False):
     R["strategies"] = sorted({n for su in setups.values() if su for n in su.operations.compatibleStrategies}) if setups else []
     fut = step("generate toolpaths", lambda: cam.generateToolpath(ops_made))
     step("wait for toolpaths", lambda: wait_for(fut))                            # without this wait the post hangs Fusion in an "active job" state
-    R["bad_ops"] = [o.name for o in ops_made if not o.isToolpathValid]
+    R["bad_ops"] = [str(o.name) for o in ops_made if not o.isToolpathValid]
+    R["op_messages"] = [m for o in ops_made for m in op_messages(o)]             # Fusion's own warnings: tool reach, collisions, gouges
     q = adsk.cam.CAMManager.get().libraryManager.postLibrary.createQuery(adsk.cam.LibraryLocations.Fusion360LibraryLocation)
     q.vendor = job["post"]["vendor"]
-    q.capability = adsk.cam.PostCapabilities.Milling
+    q.capability = adsk.cam.PostCapabilities.Turning if turning else adsk.cam.PostCapabilities.Milling
     posts = list(q.execute())
     post = next((c for c in posts if job["post"]["match"] in c.description.lower()), posts[0] if posts else None)
     if post:
@@ -291,7 +382,7 @@ def run_job(folder, quiet=False):
             R["nc"] = os.path.join(HERE, job["post"]["filename"] + post.extension)
         step("post the NC file", post_it)
     else:
-        R["steps"].append({"step": "choose a post", "ok": False, "error": "no Autodesk milling post found"})
+        R["steps"].append({"step": "choose a post", "ok": False, "error": f"no Autodesk {'turning' if turning else 'milling'} post found"})
     json.dump(R, open(os.path.join(HERE, "result.json"), "w", encoding="utf-8"), indent=1)
     failed = [x["step"] for x in R["steps"] if not x["ok"]]
     if quiet:

@@ -81,25 +81,64 @@ function camStepHead(root, s) {
   const dl = el("a", { class: "btn secondary small", href: `/api/cam/download?result_id=${s.r.id}&part_id=${encodeURIComponent(s.it.part_id)}&version=${p.version}`,
     text: approved ? "Download .nc" : "Download .nc (draft)" });
   const useFusion = window.cadSystem?.() === "fusion";                       // chosen in the header: Fusion CAM is then the main action
-  const fusion = p.process === "lathe" ? null : el("a", { class: useFusion ? "btn small" : "btn secondary small", title: "Job file and script for Autodesk Fusion CAM",
+  const fusion = el("a", { class: useFusion ? "btn small" : "btn secondary small", title: "Job file and script for Autodesk Fusion CAM",
     href: `/api/cam/fusion?result_id=${s.r.id}&part_id=${encodeURIComponent(s.it.part_id)}&version=${p.version}`, text: "Fusion job" });
-  const send = !useFusion || p.process === "lathe" ? null : el("button", { type: "button", class: "btn small", title: "Send this part to the open Fusion (its add-in builds the toolpaths and posts the code)", text: "Send to Fusion" });
-  if (send) send.addEventListener("click", async () => {
-    send.disabled = true;
-    try {
-      const { fusion_job } = await camPost({ action: "fusion_push", result_id: s.r.id, part_id: s.it.part_id, version: p.version });
-      for (let st = {}; st.state !== "done"; ) {
-        send.textContent = st.state === "running" ? "Fusion is working…" : "Waiting for Fusion…";
-        await new Promise((ok) => setTimeout(ok, 2000));
-        st = await camGet(`/api/cam/fusion_status?name=${encodeURIComponent(fusion_job)}`);
-        if (st.state === "done") send.textContent = st.stopped ? `Fusion stopped: ${st.stopped}` : st.failed.length ? `Fusion: ${st.failed.length} step(s) failed` : "Sent: code posted by Fusion";
-      }
-    } catch (error) { send.textContent = error.message; }
-    send.disabled = false;
-  });
+  const send = !useFusion ? null : el("button", { type: "button", class: "btn small", title: "Send this part to the open Fusion (its add-in builds the toolpaths and posts the code)", text: "Send to Fusion" });
+  const fstatus = el("div", { class: "cam-fusion", role: "status", "aria-live": "polite" });
+  if (send) send.addEventListener("click", () => camFusionRun(root, s, p, send, fstatus));
   return el("header", { class: "mstep-head" }, picker,
     el("div", { class: "mstep-title" }, el("h3", { text: s.it.name }),
       el("p", { text: `${p.material.name} · ${p.machine.name} · ${p.process === "lathe" ? "turning" : "3-axis milling"} · ${(p.setups || []).length} setup(s), ${(p.tools || []).length} tools` })),
     el("span", { class: `cam-chip ${approved ? "ok" : "todo"}`, text: approved ? `Approved by ${p.approved_by}` : "Not approved yet" }),
-    el("div", { class: "cam-actions" }, again, ...(useFusion ? [send, fusion, dl] : [dl, fusion])));
+    el("div", { class: "cam-actions" }, again, ...(useFusion ? [send, fusion, dl] : [dl, fusion])), fstatus);
+}
+
+// Send to Fusion: push the job, follow it (waiting -> running -> done), then show what came back: the posted program as a new
+// version with its check counts, every step Fusion refused (by name), the operations not sent, and Fusion's own warnings.
+const FUSION_PICKUP_S = 90;                                                   // no pick-up by then: say why it may be waiting
+async function camFusionRun(root, s, p, send, box) {
+  send.disabled = true;
+  box.replaceChildren();
+  let name = null, cancelled = false;
+  const line = (text, cls) => box.append(el("p", { class: cls || "", text }));
+  const cancel = el("button", { type: "button", class: "btn secondary small", text: "Cancel" });
+  cancel.addEventListener("click", async () => {
+    cancelled = true; cancel.disabled = true;
+    if (name) { try { await camPost({ action: "fusion_cancel", name }); } catch (e) { line(e.message, "cam-alert"); } }
+  });
+  try {
+    ({ fusion_job: name } = await camPost({ action: "fusion_push", result_id: s.r.id, part_id: s.it.part_id, version: p.version }));
+    const state = el("p", { text: "Waiting for Fusion…" });
+    box.append(state, cancel);
+    const t0 = Date.now();
+    let st = { state: "waiting" };
+    while (!["done", "cancelled"].includes(st.state)) {
+      await new Promise((ok) => setTimeout(ok, 2000));
+      st = await camGet(`/api/cam/fusion_status?name=${encodeURIComponent(name)}`);
+      const secs = Math.round((Date.now() - t0) / 1000);
+      state.textContent = st.state === "running" ? `Fusion is working… (${secs} s)`
+        : st.state === "waiting" && secs > FUSION_PICKUP_S ? `Fusion has not taken the job after ${secs} s: is Fusion open with the TealCam add-in running? (Cancel to stop waiting)`
+        : st.state === "waiting" ? `Waiting for Fusion… (${secs} s)` : state.textContent;
+      if (cancelled && st.state === "waiting") break;
+    }
+    cancel.remove();
+    box.replaceChildren();
+    if (st.state !== "done") { line("Cancelled: Fusion will not run this job."); return; }
+    if (st.stopped) line(`Fusion stopped: ${st.stopped}`, "cam-alert");
+    if (st.version) {
+      line(`Fusion's program came back as version ${st.version}: ${st.check.errors} error(s), ${st.check.warnings} warning(s) in the checks.`);
+      const open = el("button", { type: "button", class: "btn small", text: `Show version ${st.version}` });
+      open.addEventListener("click", () => { CAM_STEP.root = null; window.camStepOpen(root.parentNode); });
+      box.append(open);
+    }
+    const list = (title, items, text) => {
+      if (!items.length) return;
+      box.append(el("p", { class: "cam-alert", text: title }), el("ul", {}, items.map((x) => el("li", { text: text(x) }))));
+    };
+    list(`${st.failed.length} step(s) Fusion refused:`, st.failed, (x) => `${x.step}${x.error ? ": " + x.error.trim().split("\n").pop() : ""}`);
+    list(`${st.skipped.length} operation(s) not sent to Fusion:`, st.skipped, (x) => `${x.title}: ${x.why}`);
+    list(`Fusion's messages on ${st.op_messages.length} operation(s):`, st.op_messages, (x) => `${x.op} (${x.level}): ${x.text}`);
+    if (st.bad_ops.length) list("Operations without a valid toolpath:", st.bad_ops, (x) => x);
+  } catch (error) { cancel.remove(); line(error.message, "cam-alert"); }
+  finally { send.disabled = false; }
 }

@@ -214,10 +214,10 @@ def read(code: str, m: dict, plan: dict | None = None, segments: bool = False) -
                     top = pos["z"] if pos["z"] is not None else st["cycle_r"]
                     x, y = tgt["x"], tgt["y"]
                     if pos["x"] is not None:
-                        segs.append([pos["x"], pos["y"], top, x, y, top, 0, n, st["wcs"], 0.0])
-                    segs.append([x, y, top, x, y, st["cycle_r"], 0, n, st["wcs"], 0.0])
-                    segs.append([x, y, st["cycle_r"], x, y, st["cycle_z"], 1, n, st["wcs"], mm_min(0)])
-                    segs.append([x, y, st["cycle_z"], x, y, top if st["retract_initial"] else st["cycle_r"], 0, n, st["wcs"], 0.0])
+                        segs.append([pos["x"], pos["y"], top, x, y, top, 0, n, st["wcs"], 0.0, st["tool"]])
+                    segs.append([x, y, top, x, y, st["cycle_r"], 0, n, st["wcs"], 0.0, st["tool"]])
+                    segs.append([x, y, st["cycle_r"], x, y, st["cycle_z"], 1, n, st["wcs"], mm_min(0), st["tool"]])
+                    segs.append([x, y, st["cycle_z"], x, y, top if st["retract_initial"] else st["cycle_r"], 0, n, st["wcs"], 0.0, st["tool"]])
                     pos = {"x": x, "y": y, "z": top if st["retract_initial"] else st["cycle_r"]}
                     continue
         if not pts:
@@ -226,12 +226,15 @@ def read(code: str, m: dict, plan: dict | None = None, segments: bool = False) -
         for q in pts:
             if None not in prev.values() or (lathe and prev["x"] is not None and prev["z"] is not None):
                 segs.append([prev["x"], prev.get("y") or 0, prev["z"], q["x"], q.get("y") or 0, q["z"], 0 if mo == 0 else 1, n, st["wcs"],
-                             0.0 if mo == 0 else mm_min(q["x"])])
+                             0.0 if mo == 0 else mm_min(q["x"]), st["tool"]])
             prev = q
         pos = tgt
     if not end_seen:
         flag("error", len(lines), "no program end (M30 or M02)")
     _envelope(segs, m, plan, flag, lathe)
+    if not lathe:
+        _reach(segs, plan, flag)
+        _grip(segs, m, plan, flag)
     minutes = 0.0                                                              # cutting and rapid moves (tool changes not counted)
     for sg in segs:
         length = math.dist(sg[0:3], sg[3:6])
@@ -241,6 +244,51 @@ def read(code: str, m: dict, plan: dict | None = None, segments: bool = False) -
     if segments:
         out["segments"] = segs
     return out
+
+
+HOLDER_MM = 20.0       # tool length inside the holder (the same allowance the tool choice uses)
+GRIP_MM = 5.0          # height of stock the vise jaws hold, unless the machine record gives grip_mm
+
+
+def _reach(segs, plan, flag):
+    """Every tool's deepest cut against its own length: deeper than the flutes, the shank rubs the wall it is cutting beside (or the drill
+    cannot clear its chips); deeper than the tool's length out of the holder, the holder hits the part. Z0 = the top of the part."""
+    geo = {op.get("number"): op.get("tool_geo") or {} for op in (plan or {}).get("ops", [])}
+    deepest = {}
+    for sg in segs:
+        if sg[6] == 1 and len(sg) > 10 and sg[10] is not None:
+            deepest[sg[10]] = min(deepest.get(sg[10], 0.0), sg[2], sg[5])
+    for t, z in sorted(deepest.items()):
+        g = geo.get(t) or {}
+        depth = -z
+        line = next(sg[7] for sg in segs if len(sg) > 10 and sg[10] == t and sg[6] == 1 and min(sg[2], sg[5]) <= z + 1e-9)
+        if g.get("overall_length") and depth > g["overall_length"] - HOLDER_MM + 1e-6:
+            flag("error", line, f"T{t} cuts {depth:.1f} mm deep but only {g['overall_length'] - HOLDER_MM:.0f} mm of it is out of the holder: "
+                                f"the holder hits the part (use a longer tool or cut from the other side)")
+        elif g.get("flute_length") and depth > g["flute_length"] + 0.01 and g.get("type") not in ("face_mill", "spot_drill", "centre_drill"):
+            flag("warning", line, f"T{t} cuts {depth:.1f} mm deep with {g['flute_length']:g} mm of flutes: the shank rubs any wall deeper than "
+                                  f"the flutes (a drill cannot clear its chips): check this tool")
+
+
+def _grip(segs, m, plan, flag):
+    """The vise holds the bottom of the stock: a cut outside the part's outline that goes down into that band runs into the jaws.
+    Only the first setup's moves are checked (its frame is the plan's stock)."""
+    stock = (plan or {}).get("stock")
+    setups = (plan or {}).get("setups") or []
+    if not stock or not setups:
+        return
+    grip = float(m.get("grip_mm") or GRIP_MM)
+    band = stock["bottom"] + grip
+    x_hi, y_hi = stock["x1"] + stock["x0"], stock["y1"] + stock["y0"]            # the part spans 0..size; the stock adds `side` around it
+    try:
+        first = int(str(setups[0].get("offset") or "G54").upper().lstrip("G"))      # "G54" -> 54, as the reader keeps it
+    except ValueError:
+        return
+    hits = [sg for sg in segs if sg[6] == 1 and sg[8] == first and min(sg[2], sg[5]) < band - 0.01
+            and any(c < -0.01 or c > hi + 0.01 for c, hi in ((sg[0], x_hi), (sg[3], x_hi), (sg[1], y_hi), (sg[4], y_hi)))]
+    if hits:
+        flag("warning", hits[0][7], f"{len(hits)} cut(s) outside the part go below Z{band:.2f}, into the {grip:g} mm of stock the vise jaws hold: "
+                                    "raise the part on parallels, leave that band for the turned-over setup, or use soft jaws / a fixture")
 
 
 def _arc(p0, p1, val, cw, lathe, n, flag):

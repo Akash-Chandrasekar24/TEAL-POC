@@ -1,14 +1,24 @@
 """Fusion add-in: watches the inbox folder and runs every job that appears there (job.json without result.json), so the app can
-send a part to Fusion without anyone opening a script. Install: copy this file and fusion_script.py into one folder named
-TealCam, add it in Scripts and Add-ins (+ Add-in) and tick Run on Startup. Inbox: %USERPROFILE%/FusionInbox, or FUSION_INBOX."""
+send a part to Fusion without anyone opening a script. Install with backend/scripts/install_fusion_addin.py (it makes the TealCam
+add-in folder: TealCam.py = this file, its manifest, and fusion_script.py), then in Fusion: Utilities > Add-Ins > TealCam > Run
+(tick Run on Startup). Inbox: %USERPROFILE%/FusionInbox, or FUSION_INBOX.
+
+fusion_script.py is reloaded before every job: install a newer one and the next job uses it, without restarting Fusion.
+A job with a `cancel` file is never started (the app's Cancel button writes it)."""
+import importlib
+import json
 import os
+import sys
 import threading
 import traceback
 from pathlib import Path
 
 import adsk.core
 
-import fusion_script
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:                                                    # fusion_script.py sits beside this file
+    sys.path.insert(0, HERE)
+import fusion_script  # noqa: E402
 
 INBOX = Path(os.getenv("FUSION_INBOX") or Path.home() / "FusionInbox")
 EVENT = "TealCamJob"
@@ -16,23 +26,31 @@ _stop = threading.Event()
 _keep = []
 
 
+def _waiting(job: Path) -> bool:
+    d = job.parent
+    return not any((d / n).exists() for n in ("result.json", "running", "cancel"))
+
+
 class _Handler(adsk.core.CustomEventHandler):
     def notify(self, args):
-        for d in sorted(INBOX.glob("*/job.json")):
-            if (d.parent / "result.json").exists() or (d.parent / "running").exists():
+        global fusion_script
+        for job in sorted(INBOX.glob("*/job.json")):
+            if not _waiting(job):
                 continue
-            (d.parent / "running").write_text("1")
+            d = job.parent
+            (d / "running").write_text("1")
             try:
-                fusion_script.run_job(str(d.parent), quiet=True)            # result.json is written even when steps fail
+                fusion_script = importlib.reload(fusion_script)             # the newest installed script, every job
+                fusion_script.run_job(str(d), quiet=True)                   # result.json is written even when steps fail
             except Exception:
-                (d.parent / "result.json").write_text('{"fatal": %r}' % traceback.format_exc(limit=3))
+                (d / "result.json").write_text(json.dumps({"fatal": traceback.format_exc(limit=3), "steps": []}), encoding="utf-8")
             finally:
-                (d.parent / "running").unlink(missing_ok=True)
+                (d / "running").unlink(missing_ok=True)
 
 
 def _poll(app):
     while not _stop.wait(3):                                                # fireCustomEvent is the thread-safe way into Fusion's UI thread
-        if any(not (d.parent / "result.json").exists() and not (d.parent / "running").exists() for d in INBOX.glob("*/job.json")):
+        if any(_waiting(j) for j in INBOX.glob("*/job.json")):
             app.fireCustomEvent(EVENT)
 
 

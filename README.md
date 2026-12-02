@@ -128,6 +128,20 @@ Results reopen at `http://127.0.0.1:8765/#<id>`. See
 [Browser workflow](docs/BROWSER_WORKFLOW.md) for the review/export gates and current
 geometric limits. Agreement between reads is not an engineering accuracy score.
 
+## Machining in Autodesk Fusion
+
+```powershell
+cd backend
+..\.venv\Scripts\python scripts\install_fusion_addin.py     # installs / updates the TealCam add-in (run again after changing the script)
+```
+
+In Fusion (once): Utilities > Add-Ins > Scripts and Add-Ins > Add-Ins > TealCam > Run, tick Run on Startup. Choose Fusion in the
+app's header, then **Send to Fusion** on a part's machining step: the part's STEP and the job go to `%USERPROFILE%\FusionInbox`
+(`FUSION_INBOX` overrides), the add-in builds the setups, operations and toolpaths, posts the G-code, and the program comes back to
+the app as a new version: checked against the machine, downloadable, and approved there like any other. Steps Fusion refused,
+operations not sent and Fusion's own warnings are listed by name; a job can be cancelled. The add-in reloads `fusion_script.py`
+before every job, so an update needs no Fusion restart. Parameter names and strategy ids are unverified until a real Fusion run.
+
 ## Review dimensions and generate a build-list draft
 
 The browser compiles reviewed dimensions into a provenance-bound plan, then asks

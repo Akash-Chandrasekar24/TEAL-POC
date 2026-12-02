@@ -326,13 +326,23 @@ def build(rid: str, part_id: str, machine_id: str | None = None, material_id: st
     saved = db.save_program(rid, part_id, r["pin"]["job_id"], m["id"], choice["material_id"], r["code"],
                             {"choice": choice, "source": source, "notes": r["notes"], "warnings": r["warnings"], "facts": _small(r["facts"]),
                              "process_log": orch.log,
-                             "ops": [{k: op.get(k) for k in ("id", "setup", "kind", "title", "rpm", "feed", "vc", "fz", "enabled")} | {"tool": op["tool"]["name"],
-                                      "tool_id": op["tool"]["id"], "number": op["tool"]["number"]} for op in plan["ops"]],
+                             "ops": [_saved_op(op) for op in plan["ops"]],
                              "setups": plan["setups"], "stock": plan.get("stock"), "stock_text": plan.get("stock_text"),
                              "safe_z": plan.get("safe_z"), "safe_x": plan.get("safe_x")},
                             note={"ai": "prepared", "rules": "prepared (rules)", "person": "your tool choices"}[source],
                             author="system" if source != "person" else "designer")
     return {"program": _public(saved), "check": r["check"]}
+
+
+OP_KEYS = ("id", "setup", "kind", "title", "rpm", "feed", "vc", "fz", "enabled", "cycle", "q", "pitch", "hole", "holes")
+TOOL_KEYS = ("type", "diameter", "flutes", "flute_length", "overall_length", "corner_radius", "point_angle", "pitch")
+
+
+def _saved_op(op: dict) -> dict:
+    """An operation as the program keeps it: what it does, its cycle and hole (another CAM tool rebuilds it from these), and its tool's
+    geometry (the reach checks read it)."""
+    return ({k: op[k] for k in OP_KEYS if k in op} | {"tool": op["tool"]["name"], "tool_id": op["tool"]["id"], "number": op["tool"]["number"],
+                                                     "tool_geo": {k: op["tool"].get(k) for k in TOOL_KEYS if op["tool"].get(k) is not None}})
 
 
 def _small(f: dict) -> dict:
@@ -462,7 +472,7 @@ def _hole_setup(a, decided, i, up, tools, num, group, m, ov, warn) -> list[dict]
             mv.append({"t": "feed", "x": h["x"], "y": h["y"], "f": cv["feed"]})
         mv.append({"t": "rapid", "z": mill.CLEAR})
         ops.append({"kind": "hole_mill", "title": f"Mill hole {h['key']} D{h['d']:g} from {up} ({depth:g} mm deep, circular passes)",
-                    "tool": tl["tool"], **mill._speeds(cv), "moves": mv})
+                    "tool": tl["tool"], **mill._speeds(cv), "moves": mv, "cycle": "bore_mill", "hole": mill._hole(h, depth)})
     return ops
 
 
@@ -554,6 +564,23 @@ def save_edit(rid: str, part_id: str, code: str, base_version: int, note: str = 
     plan.pop("op_of_line", None)
     saved = db.save_program(rid, part_id, base["job_id"], base["machine_id"], base["material_id"], code.replace("\r\n", "\n"), plan,
                             note=note or "edited by a person", author="designer")
+    m = db.machine(saved["machine_id"])
+    return {"program": _public(saved), "check": gcode.read(saved["code"], m, saved["plan"])}
+
+
+def save_posted(rid: str, part_id: str, base_version: int, code: str, note: str, author: str = "fusion") -> dict:
+    """G-code another CAM tool posted for one of our programs becomes a new draft version of it (same machine, material and plan; checked
+    like any other). Saved even if a newer version exists: it is a separate version and the person picks which one to approve."""
+    if not isinstance(code, str) or not code.strip() or len(code) > 20_000_000:
+        raise ValueError("The posted program is empty or too large")
+    base = db.program(rid, part_id, base_version)
+    if not base:
+        raise ValueError("No such program version")
+    plan = dict(base["plan"] or {})
+    plan.pop("op_of_line", None)
+    plan.update(source=author, posted_from=base_version)
+    saved = db.save_program(rid, part_id, base["job_id"], base["machine_id"], base["material_id"], code.replace("\r\n", "\n"), plan,
+                            note=note, author=author)
     m = db.machine(saved["machine_id"])
     return {"program": _public(saved), "check": gcode.read(saved["code"], m, saved["plan"])}
 

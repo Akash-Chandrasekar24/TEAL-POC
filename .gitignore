@@ -34,3 +34,4 @@ backend/eval/runs/
 
 # Tests stay local, not on GitHub
 tests/
+/backups/

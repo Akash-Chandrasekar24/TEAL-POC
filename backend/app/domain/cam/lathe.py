@@ -179,6 +179,9 @@ def plan(tri: np.ndarray, t: dict, c: dict, m: dict, group: str, make_tool, warn
         ops.append({"id": len(ops) + 1, "setup": 1, "kind": kind, "title": title, "tool": tl["tool"], "css": css, "vc": round(vc, 1),
                     "rpm": round(rpm or min(1000 * vc / (math.pi * max(bar, 1)), cap)), "rpm_cap": cap, "feed": round(f, 3), "fz": round(f, 3),
                     "moves": moves})
+        cyc = next((mv for mv in moves if mv.get("t") == "cycle"), None)       # a drilling cycle on the axis: keep its kind and peck step
+        if cyc:
+            ops[-1].update({"cycle": cyc["kind"], **({"q": cyc["q"]} if cyc.get("q") else {})})
 
     rough, finish = tool("rough"), tool("finish")
     vc, f, ap = turning(rough)

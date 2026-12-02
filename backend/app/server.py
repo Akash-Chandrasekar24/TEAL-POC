@@ -995,6 +995,9 @@ def cam_action(body: dict, llm_name=None) -> dict:
             raise ValueError("No such program version")
         step, meta = _step_and_meta(prog["job_id"])
         return {"fusion_job": cam_fusion.push(prog, step, meta)}
+    if action == "fusion_cancel":                                              # the add-in will not start it / stops before its next step
+        from app.integrations.fusion import export as cam_fusion
+        return cam_fusion.cancel(str(body.get("name", "")))
     if action == "approve":
         return cam.approve(rid, part, int(body.get("version") or 0), str(body.get("who", "")))
     if action == "machine_save":
