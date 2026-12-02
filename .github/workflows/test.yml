@@ -7,12 +7,14 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.14"}
-      - run: python -m pip install -r requirements.txt
+      - run: python -m pip install -r backend/requirements.txt
       - run: python tests/run_all.py
+        working-directory: backend
       - uses: actions/setup-node@v4
         with: {node-version: "22"}
       - name: ui.js must match ui.jsx
+        working-directory: frontend
         run: |
           npm ci
           npm run build:ui
-          git diff --exit-code app/web/ui.js
+          git diff --exit-code scripts/ui.js

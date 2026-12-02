@@ -1,0 +1,1 @@
+List every dimension / size callout exactly as printed: 60, 12.50, Ø50, R35, 16°, 4xR6, 6xØ24, 2x45°, Prof. 28, 80.00 ±0.10. A callout printed in two places is listed twice. Not: title block text, border zone letters/numbers, view names, scale notes. Never guess a number you cannot read. JSON only.

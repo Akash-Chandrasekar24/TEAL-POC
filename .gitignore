@@ -26,11 +26,11 @@ third_party/*
 solidpilot/
 
 # Benchmark runs (scores + overlay pictures)
-eval/runs/
+backend/eval/runs/
 
 # Stray screenshots (put pictures under inputs/ or docs/)
 /image*.png
-/scripts/image.png
+/backend/scripts/image.png
 
 # Tests stay local, not on GitHub
 tests/
