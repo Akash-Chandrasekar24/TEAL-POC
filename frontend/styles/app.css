@@ -867,3 +867,23 @@ body.chat-wide .stage-grid.review-stage{grid-template-columns:minmax(0,1fr)}
 .drop-preview img{width:auto;height:auto;object-fit:contain}
 .drop-preview iframe{width:100%;height:var(--drop-h)}
 .drop-cap{max-width:100%;padding:2px 8px;border:1px solid var(--line);border-radius:var(--r1);background:var(--surface);font-size:12px;font-weight:600;color:var(--text-2);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+
+/* ---------------------------------------------------------------- 16. the stage panel: data flowing Read -> Review -> Build -> Machine */
+.stage-flow{position:relative;--flow:4.8s}
+.stage-flow .stage-track li{position:relative;align-items:flex-start}
+.stage-flow .stage-no{position:relative;z-index:2;display:grid;place-items:center;flex:none;width:28px;height:28px;margin-top:-3px;
+  border:1.5px solid var(--line-2);border-radius:50%;background:var(--surface);font-size:11px;line-height:1;
+  animation:sf-lit var(--flow) var(--ease) infinite;animation-delay:calc(var(--i) * var(--flow) / 3 - .25s)}
+.stage-flow .stage-track li b{animation:sf-name var(--flow) var(--ease) infinite;animation-delay:calc(var(--i) * var(--flow) / 3 - .25s)}
+/* the rail: one segment per stage, from its number to the next one's (so it ends exactly at the last stage); dashes stream down */
+.stage-flow .stage-track li:not(:last-child)::after{content:"";position:absolute;z-index:1;left:calc(var(--s4) + 14px);top:25px;bottom:-25px;width:2px;margin-left:-1px;
+  background:repeating-linear-gradient(180deg,var(--line-2) 0 6px,transparent 6px 11px);animation:sf-stream .9s linear infinite}
+/* a data packet rides each segment in turn, arriving as the next stage lights up */
+.stage-flow .stage-track li:not(:last-child)::before{content:"";position:absolute;z-index:1;left:calc(var(--s4) + 14px);top:25px;width:8px;height:8px;margin:-4px 0 0 -4px;
+  border-radius:50%;background:var(--brand-purple);box-shadow:0 0 0 3px var(--brand-purple-soft),0 -7px 0 -1px var(--brand-blue),0 -13px 0 -2px var(--brand-orange);
+  opacity:0;animation:sf-hop var(--flow) linear infinite;animation-delay:calc(var(--i) * var(--flow) / 3)}
+@keyframes sf-hop{0%{top:25px;opacity:0}2%{opacity:1}31%{opacity:1}33.3%{top:calc(100% + 25px);opacity:0}100%{top:calc(100% + 25px);opacity:0}}
+@keyframes sf-stream{to{background-position:0 11px}}
+@keyframes sf-lit{0%,16%,100%{background:var(--surface);border-color:var(--line-2);color:var(--primary-text);box-shadow:none}
+  4%,11%{background:var(--brand-purple);border-color:var(--brand-purple);color:var(--on-accent);box-shadow:0 0 0 5px var(--brand-purple-soft)}}
+@keyframes sf-name{0%,16%,100%{color:var(--text)}4%,11%{color:var(--brand-purple)}}

@@ -272,7 +272,9 @@ function UploadAside({ openDrawing, goHistory }) {
   const stages = [["Read", "Views, dimensions, title block and the questions the AI has."], ["Review", "You confirm the readings; nothing is built before that."],
     ["Build", "Every part in SolidWorks, checked against the drawing."], ["Machine", "Tools, setups and G-code in Fusion, approved by you."]];
   return <aside className="upload-aside">
-    <ol className="stage-track">{stages.map(([t, d], i) => <li key={t}><span className="stage-no">{String(i + 1).padStart(2, "0")}</span><div><b>{t}</b><p>{d}</p></div></li>)}</ol>
+    <div className="stage-flow">
+      <ol className="stage-track">{stages.map(([t, d], i) => <li key={t} style={{ "--i": i }}><span className="stage-no">{String(i + 1).padStart(2, "0")}</span><div><b>{t}</b><p>{d}</p></div></li>)}</ol>
+    </div>
     <div className="recent">
       <div className="recent-head"><h2>Continue where you left off</h2><button type="button" className="btn-link" onClick={goHistory}>All drawings</button></div>
       {latest.length === 0 ? <p className="muted">Your drawings appear here once read.</p> :
