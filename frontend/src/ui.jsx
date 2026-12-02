@@ -73,16 +73,6 @@ function Blueprint() {
   </svg>;
 }
 
-// A hex nut on a bolt end, ratcheting a sixth of a turn at a time: the agents tightening their work.
-function NutLoader({ size = 56 }) {
-  return <svg className="nut-loader" width={size} height={size} viewBox="0 0 64 64" aria-hidden="true" focusable="false">
-    <circle className="nut-washer" cx="32" cy="32" r="27"/>
-    <g className="nut-turn"><path className="nut-hex" d="M32 9 L52 20.5 V43.5 L32 55 L12 43.5 V20.5 Z"/><circle className="nut-chamfer" cx="32" cy="32" r="19"/></g>
-    <circle className="nut-bolt" cx="32" cy="32" r="10.5"/>
-    <path className="nut-thread" d="M32 21.5 A10.5 10.5 0 0 1 42.5 32"/>
-  </svg>;
-}
-
 // A bolt, washer and nut in side view: the empty states.
 function BoltArt() {
   return <svg className="bolt-art" viewBox="0 0 120 84" aria-hidden="true" focusable="false">
@@ -93,6 +83,22 @@ function BoltArt() {
     <path className="ba-washer" d="M70 24 H75 V60 H70 Z"/>
     <path className="ba-nut" d="M75 20 H93 V64 H75 Z M75 32 H93 M75 52 H93"/>
   </svg>;
+}
+
+// The loading screen: a production line. Parts ride a conveyor (drawing -> gear -> nut and bolt -> wrench -> factory), looping
+// seamlessly; each part bobs as it rides. Decorative: hidden from screen readers; with reduced motion it is a still row.
+const PARTS = ["📐", "⚙️", "🔩", "🔧", "🏭"];
+function Conveyor() {
+  return <div className="conveyor" aria-hidden="true">
+    <div className="cv-track"><div className="cv-items">{[...PARTS, ...PARTS].map((p, i) =>
+      <span key={i} className="cv-item" style={{ "--i": i }}><span className="cv-emoji">{p}</span></span>)}</div></div>
+    <div className="cv-belt"><span className="cv-roller"/><span className="cv-roller"/></div>
+  </div>;
+}
+
+// The small version for "Loading…" rows: three parts in a wave.
+function PartsWave() {
+  return <span className="parts-wave" aria-hidden="true">{["🔩", "⚙️", "🔧"].map((p, i) => <span key={p} style={{ "--i": i }}>{p}</span>)}</span>;
 }
 
 function DropArt() {                                                          // the self-drawing drawing, inside the upload drop zone
@@ -130,7 +136,7 @@ function ViewHead({ title, text, actions }) {
 }
 
 function Loading({ state, children }) {
-  if (state.loading && !state.data) return <div className="loading-row" role="status"><NutLoader size={28}/> Loading…</div>;
+  if (state.loading && !state.data) return <div className="loading-row" role="status"><PartsWave/> Loading…</div>;
   if (state.error) return <div className="notice notice-bad" role="alert">{state.error}</div>;
   return children;
 }
@@ -455,8 +461,8 @@ function App() {
     </div>
 
     {busy && <div className="work-sheet" role="status" aria-live="polite"><div className={`work-card${busy.pages?.length ? " with-pages" : ""}`}>
-      <div className="work-head"><NutLoader/><div><h2>{busy.title || "Working on the drawing"}</h2><p>{busy.message || "The agents are working through this step."}</p></div></div>
-      <div className="work-bar"><span/></div>
+      <div className="work-head"><div><h2>{busy.title || "Working on the drawing"}</h2><p>{busy.message || "The agents are working through this step."}</p></div></div>
+      <Conveyor/>
       {busy.pages?.length > 0 && <div className="work-pages"><p>Pages read so far: inspect them now. Editing opens when the whole set is ready.</p>{busy.pages.map((page) =>
         <details key={page.no}><summary>Page {page.no} · {page.boxes.length} views · {page.read?.dims.length || 0} measurements</summary>
           <img src={`/api/page/${page.sha}`} alt={`Drawing page ${page.no}`} loading="lazy"/><p className="mono">{page.read?.dims.map((d) => `${d.id}: ${d.text}`).join(" · ")}</p></details>)}</div>}

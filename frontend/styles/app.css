@@ -830,15 +830,6 @@ body.chat-wide .stage-grid.review-stage{grid-template-columns:minmax(0,1fr)}
 .bp-dim .bp-l{stroke:var(--brand-orange);stroke-width:1.2}
 .bp-t{fill:var(--brand-orange);font:600 11px var(--font-ui);animation:appear .5s var(--ease) var(--d) both}
 .drop:hover .bp-geo .bp-l,.drop.over .bp-geo .bp-l{stroke:var(--brand-purple)}
-/* the hex nut ratcheting round the bolt end (working overlay, loading rows) */
-.nut-loader{flex:none;display:block}
-.nut-washer{fill:var(--brand-purple-soft);stroke:var(--line-2);stroke-width:1.5}
-.nut-turn{transform-origin:32px 32px;animation:ratchet 2.4s var(--ease) infinite}
-.nut-hex{fill:var(--brand-purple);stroke:var(--brand-purple);stroke-width:1.5;stroke-linejoin:round}
-.nut-chamfer{fill:none;stroke:var(--on-accent);stroke-width:1.2;opacity:.55}
-.nut-bolt{fill:var(--surface);stroke:var(--brand-navy);stroke-width:1.5}
-.nut-thread{fill:none;stroke:var(--brand-orange);stroke-width:2;stroke-linecap:round;transform-origin:32px 32px;animation:turn 1.2s linear infinite}
-.loading-row .nut-loader{width:28px;height:28px}
 /* bolt, washer and nut in side view (empty states) */
 .bolt-art{width:132px;height:auto;margin-bottom:6px}
 .bolt-art path{stroke-width:1.75;stroke-linejoin:round;stroke-linecap:round}
@@ -848,3 +839,19 @@ body.chat-wide .stage-grid.review-stage{grid-template-columns:minmax(0,1fr)}
 .ba-nut{stroke:var(--brand-purple);fill:var(--brand-purple-soft);transition:transform .3s var(--ease)}
 .ba-axis{stroke:var(--muted-ink);stroke-dasharray:10 3 2 3;stroke-width:1;opacity:.7;fill:none}
 .empty-state:hover .ba-nut{transform:translateX(-3px)}
+
+/* ---------------------------------------------------------------- 15. the loading screen: a production line (emoji parts on a conveyor) */
+.conveyor{position:relative;margin:var(--s5) 0 var(--s3);padding:10px 0 0;border:1px solid var(--line);border-radius:var(--r2);background:var(--surface-2);overflow:hidden}
+.cv-track{overflow:hidden;-webkit-mask:linear-gradient(90deg,transparent,black 12%,black 88%,transparent);mask:linear-gradient(90deg,transparent,black 12%,black 88%,transparent)}
+.cv-items{display:flex;width:max-content;animation:cv-ride 7s linear infinite}
+.cv-item{display:grid;place-items:center;width:72px;height:58px;flex:none}       /* fixed width, no gap: the loop is seamless at -50% */
+.cv-emoji{display:block;font:32px/1 "Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif;animation:cv-bob 1.4s var(--ease) infinite;animation-delay:calc(var(--i) * -.28s)}
+.cv-belt{position:relative;height:12px;margin:0 6px 8px;border-radius:6px;
+  background:repeating-linear-gradient(90deg,var(--brand-navy) 0 10px,var(--muted-ink) 10px 20px);opacity:.85;animation:cv-belt 1s linear infinite}
+.cv-roller{position:absolute;top:50%;width:16px;height:16px;margin-top:-8px;border:3px solid var(--brand-purple);border-radius:50%;background:var(--surface);animation:turn 1s linear infinite}
+.cv-roller:first-child{left:-2px}.cv-roller:last-child{right:-2px}
+@keyframes cv-ride{to{transform:translateX(-50%)}}
+@keyframes cv-belt{to{background-position:-20px 0}}
+@keyframes cv-bob{0%,100%{transform:translateY(0) rotate(0)}50%{transform:translateY(-6px) rotate(-6deg)}}
+.parts-wave{display:inline-flex;gap:2px}
+.parts-wave span{display:inline-block;font:18px/1 "Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif;animation:cv-bob 1.1s var(--ease) infinite;animation-delay:calc(var(--i) * .18s)}
