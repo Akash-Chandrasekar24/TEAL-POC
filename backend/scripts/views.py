@@ -19,13 +19,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from app import config, trace  # noqa: E402
-from app.cache import default_cache  # noqa: E402
-from app.ingest import load_pages  # noqa: E402
-from app.perception.extract import mark_boxes  # noqa: E402
-from app.agent.orchestrator import Orchestrator  # noqa: E402
-from app.agent.workers import ExtractionAgent  # noqa: E402
-from app.perception.segment import segment_page  # noqa: E402
+from app.core import config, trace  # noqa: E402
+from app.core.cache import default_cache  # noqa: E402
+from app.domain.ingest import load_pages  # noqa: E402
+from app.domain.perception.extract import mark_boxes  # noqa: E402
+from app.agents.orchestrator import Orchestrator  # noqa: E402
+from app.agents.workers import ExtractionAgent  # noqa: E402
+from app.domain.perception.segment import segment_page  # noqa: E402
 
 
 def main() -> int:

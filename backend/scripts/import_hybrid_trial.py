@@ -8,10 +8,10 @@ import sys
 
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
 from PIL import Image
-from app.cache import default_cache
-from app.drawing.model import reconcile
-from app.perception.evidence import EvidenceStore
-from app.web import server
+from app.core.cache import default_cache
+from app.domain.drawing.model import reconcile
+from app.domain.perception.evidence import EvidenceStore
+from app import server
 
 
 def import_trial(folder):

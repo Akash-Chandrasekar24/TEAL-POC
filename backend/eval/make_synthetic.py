@@ -1,6 +1,6 @@
 """Make the synthetic multi-page benchmark sets (eval/files/*.pdf) from single-page drawings: python eval/make_synthetic.py
 
-A page is stored at 150 DPI, so rendering it back at 150 DPI (app.ingest PDF_DPI_BENCH) gives the same pixels as the crop:
+A page is stored at 150 DPI, so rendering it back at 150 DPI (app.domain.ingest PDF_DPI_BENCH) gives the same pixels as the crop:
 the view points in benchmark.json are in those pixels.
 """
 from pathlib import Path

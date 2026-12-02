@@ -4,11 +4,11 @@ from __future__ import annotations
 import hashlib
 import json
 
-from app import config
-from app.drawing.model import Resolutions
-from app.web import server
+from app.core import config
+from app.domain.drawing.model import Resolutions
+from app import server
 
-from . import get, post
+from app.routes import get, post
 
 BUSY = "A review or plan is running. Wait for it to finish."
 
@@ -26,7 +26,7 @@ def results(req):
 
 @get(r"/api/harness")
 def harness(req):
-    from app.agent.harness import capabilities
+    from app.agents.harness import capabilities
     return req._json(200, capabilities())
 
 

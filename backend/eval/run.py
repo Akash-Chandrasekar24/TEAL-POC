@@ -47,8 +47,8 @@ def overlay(png: bytes, boxes, points, path: Path) -> None:
 
 
 def run_segment(s: dict, out: Path) -> dict:
-    from app.ingest import load_pages
-    from app.perception.segment import segment_png
+    from app.domain.ingest import load_pages
+    from app.domain.perception.segment import segment_png
     pages = load_pages([ROOT / p for p in s["pages"]], dpi=BENCH_DPI)
     boxes = {}
     for page in pages:
@@ -61,9 +61,9 @@ def run_segment(s: dict, out: Path) -> dict:
 def run_p3(s: dict, client, out: Path) -> dict:
     """Phase P3 reader (2 calls a page: whole page + packed view crops): dimension recall / precision, view naming, calls, tokens."""
     from dataclasses import asdict
-    from app.ingest import load_pages
-    from app.perception.extract import read_page
-    from app.perception.segment import segment_png
+    from app.domain.ingest import load_pages
+    from app.domain.perception.extract import read_page
+    from app.domain.perception.segment import segment_png
     from eval.score import _inside, score_dimension_set
     found, calls, named, typed, coarse, reads = [], 0, 0, 0, 0, []
     kind = lambda t: "ortho" if t in ("plan", "front", "side") else t   # what the build needs: a normal view, section, detail or 3D picture
@@ -102,8 +102,8 @@ class _Counting:
 
 def run_read(s: dict, client, out: Path) -> dict:
     """Today's reader: ONE image per call. A multi-page set cannot be read by it (that is what phases P2-P4 change)."""
-    from app.agent.prompts import reader_system
-    from app.ingest import file_part
+    from app.agents.prompts import reader_system
+    from app.domain.ingest import file_part
     from app.llm import LLMError
     if len(s["pages"]) != 1 or s["pages"][0].lower().endswith(".pdf"):
         return {"skipped": "multi-page set: today's reader takes one image", **score_dimensions(s["dimensions"], [], s["dimensions_complete"])}

@@ -8,8 +8,8 @@ from typing import Sequence
 from google import genai
 from google.genai import types
 
-from app import config
-from .base import LLMError, LLMResponse, Part, log_call, parse_json_text
+from app.core import config
+from app.llm.base import LLMError, LLMResponse, Part, log_call, parse_json_text
 
 _LEVELS = {"low": "LOW", "medium": "MEDIUM", "high": "HIGH"}  # "minimal" is rejected by gemini-3.8-flash
 

@@ -1,7 +1,7 @@
 """The web UI's files (frontend/): pages, scripts, styles, logo and fonts."""
 from __future__ import annotations
 
-from . import get
+from app.routes import get
 
 JS, CSS, HTML = "text/javascript; charset=utf-8", "text/css; charset=utf-8", "text/html; charset=utf-8"
 FILES = {"/": ("index.html", HTML), "/index.html": ("index.html", HTML), "/assembly.html": ("assembly.html", HTML),

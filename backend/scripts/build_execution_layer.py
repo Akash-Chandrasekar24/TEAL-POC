@@ -22,8 +22,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from app import config
-from app.mcp_client.backend import require_source, extension_hashes
+from app.core import config
+from app.integrations.solidworks.backend import require_source, extension_hashes
 
 NS = {"m": "http://schemas.microsoft.com/developer/msbuild/2003"}
 NUGET = "https://api.nuget.org/v3-flatcontainer"
@@ -123,7 +123,7 @@ def portable_build(project: Path, output: Path, packages: Path) -> list[dict]:
     subprocess.run([str(compiler / "tasks/net472/csc.exe"), "@" + str(response)], check=True)
     for path in runtime:
         shutil.copy2(path, output / path.name)
-    shutil.copy2(project.parent / "app.config", output / "SolidworksExecution.exe.config")
+    shutil.copy2(project.parent / "app.core.config", output / "SolidworksExecution.exe.config")
     return receipts
 
 

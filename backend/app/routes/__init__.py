@@ -1,5 +1,5 @@
 """HTTP routes, one module per area. A handler registers itself with @get(pattern) or @post(pattern, origin=..., lock=...);
-app.web.server's Handler only finds the route and calls it. Patterns are matched whole (re.fullmatch), in registration order.
+app.server's Handler only finds the route and calls it. Patterns are matched whole (re.fullmatch), in registration order.
 
 GET handler:  fn(req, *groups)                 req is the request handler (req._json, req._send, req._static, req.query)
 POST handler: fn(req, body, llm, rid, *groups) body is the JSON object, llm the chosen model or None, rid a fresh run id
@@ -39,4 +39,4 @@ def find(method: str, path: str):
 
 def load() -> None:
     """Register every route module (static first: it serves the pages)."""
-    from . import static, panel, cam, drawing, parts, assembly, workflow  # noqa: F401
+    from app.routes import static, panel, cam, drawing, parts, assembly, workflow  # noqa: F401

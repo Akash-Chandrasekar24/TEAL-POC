@@ -34,8 +34,8 @@ sys.path.insert(0, str(ROOT))
 from langgraph.checkpoint.sqlite import SqliteSaver  # noqa: E402
 from langgraph.types import Command  # noqa: E402
 
-from app.agent.graph import Deps, build_graph, new_job_state  # noqa: E402
-from app.agent.live import solidworks_build  # noqa: E402
+from app.agents.graph import Deps, build_graph, new_job_state  # noqa: E402
+from app.agents.live import solidworks_build  # noqa: E402
 
 STORE = ROOT.parent / "storage"
 JOBS = STORE / "jobs"
@@ -56,7 +56,7 @@ def job_llm(args, jid: str) -> str | None:
 def make_graph(no_repair: bool = False, llm: str | None = None, no_cache: bool = False):
     """`no_repair`: no model repair step: a failed check stops the job at "needs a human" and makes NO model call (pass --no-repair on EVERY command of that job).
     `llm`: gemini | domo (None = WORKER_LLM_PROVIDER). `no_cache`: real model calls even for a call answered before."""
-    from app.agent.orchestrator import Orchestrator
+    from app.agents.orchestrator import Orchestrator
     STORE.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(STORE / "jobs.sqlite", check_same_thread=False)
     workers = Orchestrator.with_provider(llm, cache=False if no_cache else None, build=solidworks_build)
@@ -133,7 +133,7 @@ def show(out: dict, state: dict, jid: str) -> None:
 
 def cache_cmd(args) -> int:
     """Show the cache (entries and size per tenant and layer) or delete entries."""
-    from app.cache import default_cache
+    from app.core.cache import default_cache
     cache = default_cache()
     if args.purge:
         print(f"deleted {cache.purge(args.tenant, args.layer)} cache entries")
@@ -143,7 +143,7 @@ def cache_cmd(args) -> int:
 
 
 def run(args) -> int:
-    from app import config
+    from app.core import config
     from app.llm import LLMError
     if args.cmd == "cache":
         return cache_cmd(args)
@@ -156,7 +156,7 @@ def run(args) -> int:
         print(f"the {llm} model cannot be used: {ex}")
         return 2
     print(f"model: {llm}")
-    from app import trace
+    from app.core import trace
     folder = job_dir(jid) / "trace" / f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{args.cmd}"
     try:
         with trace.run(jid, folder, save_files=config.TRACE_FILES, command=args.cmd, llm=llm):

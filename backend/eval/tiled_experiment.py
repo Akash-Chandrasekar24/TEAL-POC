@@ -26,12 +26,12 @@ args = parser.parse_args()
 os.environ["DOMO_MAX_IN_FLIGHT"] = str(args.workers)      # must be set before app.llm.domo is imported
 
 from PIL import Image
-from app import config, trace
-from app.ingest.pages import load_pages
+from app.core import config, trace
+from app.domain.ingest.pages import load_pages
 from app.llm import make_client
 from app.llm.base import FilePart
-from app.perception.ocr import read_ocr
-from app.perception.segment import segment_page
+from app.domain.perception.ocr import read_ocr
+from app.domain.perception.segment import segment_page
 from eval.hybrid_score import normalize
 
 PROMPT = '''This is ONE view cropped from an engineering drawing. Transcribe EVERY printed dimension and callout in this crop, exactly as printed:

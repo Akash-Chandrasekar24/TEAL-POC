@@ -1,9 +1,9 @@
 """The parts of a drawing: their overview, build lists, the AI resolving doubts, building everything, and assembling the parts."""
 from __future__ import annotations
 
-from app.web import server
+from app import server
 
-from . import get, post
+from app.routes import get, post
 
 BUSY = "A review or plan is running. Wait for it to finish."
 FROM_WORKSPACE = "Start this from the drawing workspace"

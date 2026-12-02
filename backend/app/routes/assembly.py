@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import base64
 
-from app.web import server
+from app import server
 
-from . import get, post
+from app.routes import get, post
 
 BUSY = "A plan is already running. Wait for it to finish."
 

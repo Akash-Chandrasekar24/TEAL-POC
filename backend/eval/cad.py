@@ -13,9 +13,9 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.menu import MENU, parse_reply
-from app.menu.buildlist import BuildList
-from app.runner import validate_list
+from app.domain.buildlist import MENU, parse_reply
+from app.domain.buildlist.buildlist import BuildList
+from app.engine.runner import validate_list
 
 ROOT = Path(__file__).resolve().parents[1]
 

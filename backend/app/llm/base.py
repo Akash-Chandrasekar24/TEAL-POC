@@ -72,7 +72,7 @@ def parse_json_text(text: str) -> Any:
 def log_call(entry: dict) -> None:
     """One line per model call in build/logs/llm_calls.jsonl (never the key or token)."""
     from datetime import datetime
-    from app import config
+    from app.core import config
     path = config.LOG_DIR / "llm_calls.jsonl"
     try:
         path.parent.mkdir(parents=True, exist_ok=True)

@@ -20,9 +20,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from app import config, trace
-from app.assembly.jobs import write_json
-from app.drawing.sheets import SheetPlan, sha256, validate_sheet
+from app.core import config, trace
+from app.domain.assembly.jobs import write_json
+from app.domain.drawing.sheets import SheetPlan, sha256, validate_sheet
 
 JOBS = ROOT.parent / "storage/sheets/jobs"
 
@@ -40,9 +40,9 @@ def approved_plan(folder):
 
 
 async def execute(folder):
-    from app.agent.execution import cad_execution
-    from app.agent.orchestrator import Orchestrator
-    from app.mcp_client.solidworks import SolidWorksClient
+    from app.agents.execution import cad_execution
+    from app.agents.orchestrator import Orchestrator
+    from app.integrations.solidworks.solidworks import SolidWorksClient
     plan = approved_plan(folder)
     state = json.loads((folder / "state.json").read_text(encoding="utf-8"))
     if state["status"] not in {"approved", "failed", "runtime_unavailable"}:
@@ -70,7 +70,7 @@ async def execute(folder):
 
 
 def sha_json(data):
-    from app.drawing.model import fingerprint
+    from app.domain.drawing.model import fingerprint
     return fingerprint(data)
 
 

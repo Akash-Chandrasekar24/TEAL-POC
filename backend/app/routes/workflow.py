@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from urllib.parse import parse_qs, urlparse
 
-from app.web import server
+from app import server
 
-from . import get, post
+from app.routes import get, post
 
 ORIGIN = "Use this app's confirmation controls to continue the workflow"       # native actions must be explicit same-origin JSON requests
 
@@ -36,7 +36,7 @@ def progress(req, jid, what, picture):                                      # a 
     folder = server.WORKFLOW.folder(jid)
     if what == "progress":
         f = folder / "progress.json"
-        from app.assembly.jobs import read_json
+        from app.domain.assembly.jobs import read_json
         return req._json(200, read_json(f) if f.is_file() else {"steps": [], "log": [], "phase": "waiting"})
     f = folder / "drawing.png" if picture == "drawing" else folder / "live" / f"{picture}.png"
     return req._send(200, f.read_bytes(), "image/png") if f.is_file() else req._json(404, {"error": "no picture yet"})
@@ -49,7 +49,7 @@ def job(req, jid, kind, fmt):
             return req._json(200, server.WORKFLOW.status(jid))
         artifact = server.WORKFLOW.artifact(jid, fmt or kind)
         if kind == "mesh":
-            from app.preview import read_stl
+            from app.domain.geometry.preview import read_stl
             import numpy as np
             mesh = read_stl(artifact)
             if len(mesh) > 250000 or not np.isfinite(mesh).all():
@@ -73,7 +73,7 @@ def start(req, body, llm, rid):
 def decision(req, body, llm, rid):
     decision = {key: body[key] for key in ("review_hash", "compared_drawing", "checked_measurements", "message", "params", "accepted_gaps") if key in body}
     if body.get("action") == "correct" and body.get("use_selection") is True and str(decision.get("message", "")).strip():
-        from app.web.sw_panel import read_selection, say_selection          # read NOW, as the designer presses Send (the panel's view may be old)
+        from app.integrations.solidworks.panel import read_selection, say_selection          # read NOW, as the designer presses Send (the panel's view may be old)
         picked = say_selection(read_selection())
         if picked:
             decision["message"] = f"{decision['message'].strip()}\n[Selected in SolidWorks, model coordinates: {picked}]"

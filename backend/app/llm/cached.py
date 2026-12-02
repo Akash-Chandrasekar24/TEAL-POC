@@ -12,8 +12,8 @@ import time
 import threading
 from typing import Sequence
 
-from app.cache import Cache, key as make_key
-from .base import LLMClient, LLMResponse, Part, log_call
+from app.core.cache import Cache, key as make_key
+from app.llm.base import LLMClient, LLMResponse, Part, log_call
 
 LAYER = "llm"
 CACHE_VERSION = 1          # bump when a client changes how it turns (system, parts) into a request (e.g. Domo's JSON-only suffix)

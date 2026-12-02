@@ -77,14 +77,16 @@ datum planes, angled holes, sweeps, shells, drafts, real threads, and general as
 
 ```powershell
 python -m venv C:\path\to\venv                      # anywhere outside this folder is fine
-C:\path\to\venv\Scripts\python.exe -m pip install -r requirements.txt
-copy .env.example .env                              # then put GEMINI_API_KEY in .env
+C:\path\to\venv\Scripts\python.exe -m pip install -r backend\requirements.txt
+copy .env.example .env                              # at the repository root; then put GEMINI_API_KEY in .env
+cd backend                                          # every Python command below runs from backend\
 python scripts\setup_solidworks_backend.py --fetch --build --probe    # pinned source + build + MCP compatibility check
 ```
 
 ## Run a job
 
 Close other programs that use the SolidWorks MCP server (port 5000 must be free) and do not work in SolidWorks while a job builds.
+Run these from `backend\`.
 
 ```powershell
 python scripts\run_job.py start --image drawing.png --job-id my_part      # reads the drawing, then waits for you
@@ -111,7 +113,8 @@ logs of the SolidWorks calls are in `logs\` and `build\logs\`.
 ## Browser workflow
 
 ```powershell
-.venv\Scripts\python -m app.web.server          # then open http://127.0.0.1:8765
+cd backend
+..\.venv\Scripts\python -m app.main             # then open http://127.0.0.1:8765
 ```
 
 Upload 1–6 files for one design, select the model and choose **Extract features and
@@ -154,12 +157,14 @@ a failed run's error message links to its log. Secrets are never logged. `TRACE_
 ## Develop: tests, benchmark, views (no SolidWorks needed)
 
 ```powershell
-python -m venv .venv; .venv\Scripts\python -m pip install -r requirements.txt
-.venv\Scripts\python tests\run_all.py                         # every offline test (fake model, fake SolidWorks build)
-.venv\Scripts\python eval\run.py --segment                    # benchmark: are the views of each drawing found? (code only)
-.venv\Scripts\python eval\run.py --read --llm gemini          # benchmark: dimensions found by today's reader (needs a model key)
-.venv\Scripts\python scripts\views.py set.pdf page2.png --out out [--read]    # views of a 1-6 page set (P2); --read: dimensions per view (P3, 2 model calls a page)
-.venv\Scripts\python eval\run.py --p3 --llm domo               # benchmark the P3 reader: recall, precision, calls, tokens
+python -m venv .venv; .venv\Scripts\python -m pip install -r backend\requirements.txt     # .venv at the repository root
+cd backend
+..\.venv\Scripts\python tests\run_all.py                         # every offline test (fake model, fake SolidWorks build)
+..\.venv\Scripts\python eval\run.py --segment                    # benchmark: are the views of each drawing found? (code only)
+..\.venv\Scripts\python eval\run.py --read --llm gemini          # benchmark: dimensions found by today's reader (needs a model key)
+..\.venv\Scripts\python scripts\views.py set.pdf page2.png --out out [--read]    # views of a 1-6 page set (P2); --read: dimensions per view (P3, 2 model calls a page)
+..\.venv\Scripts\python eval\run.py --p3 --llm domo               # benchmark the P3 reader: recall, precision, calls, tokens
+cd ..\frontend; npm ci; npm run build:ui                         # rebuild scripts\ui.js from src\ui.jsx
 ```
 
 The benchmark is `eval\benchmark.json` (11 drawings from `inputs\` + 2 synthetic 2-page sets made by `eval\make_synthetic.py`). Its truth
@@ -169,24 +174,32 @@ Results and overlay pictures go to `eval\runs\<time>\`. The phases are described
 ## Folder structure
 
 ```
-app\
-  menu\       the build list format, the features' parameters, the menu the model reads, the checks on a list
-  runner\     builds an approved list in SolidWorks (no LLM), classifies failures
-  agent\      the LangGraph orchestrator: the whole job, the human pauses, the guards, the prompts
-  features\   the CAD features (each: request, build steps, expected volume, position checks)
-  verify\     measures every step, bounding box, checks before a run
-  finish.py   save SLDPRT, export STEP + STL, preview, checks
-  mcp_client\ upstream MCP integration, source/build checks, typed native tools; custom features use this backend
-  llm\        the model interface, the Gemini and Domo clients, the cached client, make_client (another model = one more class)
-  cache.py    the cache: content-addressed blob store + index (storage\cache)
-  ingest\     drawing files -> pages (PDF rendering; the file type is read from the bytes)
-  perception\ segment.py: the views on a page (code); extract.py: dimensions + view names (model, 2 calls a page)
-eval\         the benchmark, its scorers and runner
-tests\        offline tests (run_all.py)
-scripts\      run_job.py (the job command), build_execution_layer.ps1
-templates\    Part_MMDS.PRTDOT, the millimetre part template (SolidWorks ships none)
-third_party\  dependency lock + README; setup fetches the pinned SolidWorks MCP source here (checkout not committed, AGPL-3.0)
-build\          created by scripts\build_execution_layer.ps1 (compiled execution server); not in this repo
+backend\                 everything Python; run commands from here (the package is imported as `app`)
+  app\
+    main.py              start the web app (python -m app.main)
+    server.py            the HTTP server: finds the route and calls it
+    routes\              HTTP only, one module per area (drawing, parts, assembly, workflow, cam, panel, static files)
+    services\            the use-cases routes call: parts, the build workflow, review and export, pinned drawings
+    agents\              everything driven by a model: orchestrator (LangGraph), workers, SolidWorks agent, model checker,
+                         machining agents; prompts\ (every prompt as a .md file), skills\, playbooks\
+    domain\              pure engineering logic: drawing, perception, ingest, buildlist (the build-list format and menu),
+                         features, assembly, cam (toolpaths, post, G-code check), geometry
+    engine\              builds an approved list in SolidWorks step by step (runner), verifies each step, finishes the part
+    integrations\        solidworks\ (MCP bridge, typed tools, Task Pane panel), fusion\ (CAM job, add-in, script)
+    llm\                 the model clients (Gemini, Domo), cached and traced
+    db\                  the machining database and its seed data
+    core\                settings (config), trace, cache, concurrency helpers
+  scripts\               run_job.py, run_sheet.py, run_assembly.py, setup and build of the SolidWorks execution server
+  eval\                  the benchmark, its scorers and runner
+  extensions\            C# SolidWorks extensions compiled into the execution server
+  templates\             Part_MMDS.PRTDOT, the millimetre part template (SolidWorks ships none)
+  inputs\                sample drawings
+  tests\                 offline tests (run_all.py); kept on this machine, not in git
+frontend\                the web UI the server hands out
+  pages\  scripts\  styles\  assets\  src\ui.jsx (built into scripts\ui.js)  package.json
+docs\                    design documents
+third_party\             dependency lock + README; setup fetches the pinned SolidWorks MCP source here (not committed, AGPL-3.0)
+.env, storage\, build\, .venv\   machine set-up and runtime data at the repository root (not in git)
 ```
 
 ## Good to know

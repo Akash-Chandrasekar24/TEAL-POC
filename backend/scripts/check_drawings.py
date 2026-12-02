@@ -20,12 +20,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from app import config, trace
-from app.agent.orchestrator import Orchestrator
-from app.drawing.readiness import readiness, source_quality
-from app.drawing.model import reconcile
-from app.ingest import load_pages
-from app.perception.segment import segment_png
+from app.core import config, trace
+from app.agents.orchestrator import Orchestrator
+from app.domain.drawing.readiness import readiness, source_quality
+from app.domain.drawing.model import reconcile
+from app.domain.ingest import load_pages
+from app.domain.perception.segment import segment_png
 
 
 def inspect_file(path: Path, output: Path, vision: bool, provider: str | None, read: bool = False):

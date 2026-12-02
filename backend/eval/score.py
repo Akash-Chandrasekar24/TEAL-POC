@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections import Counter
 
-from app.perception.dims import dim_tokens  # noqa: F401  (re-exported: the app and the benchmark normalise dimensions the same way)
+from app.domain.perception.dims import dim_tokens  # noqa: F401  (re-exported: the app and the benchmark normalise dimensions the same way)
 
 
 def score_dimensions(truth: list[str], predicted: list[str], complete: bool = True) -> dict:

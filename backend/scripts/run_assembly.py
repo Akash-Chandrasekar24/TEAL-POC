@@ -21,9 +21,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from app.assembly.assets import import_model
-from app.assembly.jobs import AssemblyJob, write_json
-from app.assembly.model import AssemblyPlan, validate_plan
+from app.domain.assembly.assets import import_model
+from app.domain.assembly.jobs import AssemblyJob, write_json
+from app.domain.assembly.model import AssemblyPlan, validate_plan
 
 ASSETS = ROOT.parent / "storage/assembly/models"
 JOBS = ROOT.parent / "storage/assembly/jobs"
@@ -32,10 +32,10 @@ JOBS = ROOT.parent / "storage/assembly/jobs"
 async def execute(job):
     # Import only after explicit runtime opt-in. No CLI planning command attaches
     # to COM, spawns the native server or launches SolidWorks.
-    from app import config, trace
-    from app.agent.orchestrator import Orchestrator
-    from app.agent.execution import cad_execution
-    from app.mcp_client.solidworks import SolidWorksClient
+    from app.core import config, trace
+    from app.agents.orchestrator import Orchestrator
+    from app.agents.execution import cad_execution
+    from app.integrations.solidworks.solidworks import SolidWorksClient
     plan = job.approved_plan()
     output = job.begin()
     # Keep traces outside the output directory: the unchanged runner requires

@@ -21,8 +21,8 @@ from typing import Sequence
 
 import httpx
 
-from app import config
-from .base import FilePart, LLMError, LLMResponse, Part, log_call, parse_json_text
+from app.core import config
+from app.llm.base import FilePart, LLMError, LLMResponse, Part, log_call, parse_json_text
 
 TEXT_PATH = "/api/ai/v1/text/generation"
 IMAGE_PATH = "/api/ai/v1/image/text"
@@ -175,7 +175,7 @@ def _prepare_image(part: FilePart) -> tuple[bytes, str]:
     # ponytail: a drawing over 2048 px is shrunk to fit Domo's limit, so tiny dimension text can blur; send a tighter crop if a read misses numbers
     before = im.size
     im.thumbnail((MAX_IMAGE_SIDE, MAX_IMAGE_SIDE))
-    from app import trace
+    from app.core import trace
     trace.current().warn("llm", "picture shrunk for Domo (small text may blur)", original=list(before), sent=list(im.size),
                          original_bytes=len(part.data), limit_px=MAX_IMAGE_SIDE)
     for quality in (92, 80, 65):

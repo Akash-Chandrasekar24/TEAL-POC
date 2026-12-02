@@ -20,9 +20,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from app import config
-from app.mcp_client.backend import catalog, check_tools, require_source, build_check, custom_graph_checks
-from app.mcp_client.solidworks import SolidWorksClient, _clean_env
+from app.core import config
+from app.integrations.solidworks.backend import catalog, check_tools, require_source, build_check, custom_graph_checks
+from app.integrations.solidworks.solidworks import SolidWorksClient, _clean_env
 
 
 def fetch_source():

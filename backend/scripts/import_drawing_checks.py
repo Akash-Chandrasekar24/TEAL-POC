@@ -16,13 +16,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from app.assembly.jobs import write_json
-from app.assembly.model import digest
-from app.cache import default_cache
-from app.drawing.model import reconcile
-from app.drawing.sheets import sha256
-from app.ingest import load_pages
-from app.web import server
+from app.domain.assembly.jobs import write_json
+from app.domain.assembly.model import digest
+from app.core.cache import default_cache
+from app.domain.drawing.model import reconcile
+from app.domain.drawing.sheets import sha256
+from app.domain.ingest import load_pages
+from app import server
 
 
 def import_case(case, existing=None):

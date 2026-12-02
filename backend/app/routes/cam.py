@@ -1,9 +1,9 @@
 """Machining: programs, the library, downloads, the Fusion job, and the Machining panel's actions."""
 from __future__ import annotations
 
-from app.web import server
+from app import server
 
-from . import get, post
+from app.routes import get, post
 
 
 def _cam(fn):
@@ -20,21 +20,21 @@ def _cam(fn):
 @get(r"/api/cam/library")
 @_cam
 def library(req, q, ver):
-    from app.cam import db as cam_db
+    from app.db import cam as cam_db
     return req._json(200, {"machines": cam_db.machines(), "materials": cam_db.materials(), "tools": cam_db.tools()})
 
 
 @get(r"/api/cam/job")
 @_cam
 def job(req, q, ver):
-    from app.cam import agents as cam_agents
+    from app.agents import cam as cam_agents
     return req._json(200, cam_agents.status(q.get("id", "")))
 
 
 @get(r"/api/cam/program")
 @_cam
 def program(req, q, ver):
-    from app.cam import service as cam
+    from app.domain.cam import service as cam
     return req._json(200, cam.open_program(q.get("result_id", ""), q.get("part_id", ""), ver))
 
 
@@ -43,7 +43,8 @@ def program(req, q, ver):
 def fusion_job(req, q, ver):                                                # the Fusion CAM job: job.json + script (+ the part's STEP)
     if not ver:
         return req._json(404, {"error": "not found"})
-    from app.cam import db as cam_db, fusion as cam_fusion
+    from app.db import cam as cam_db
+    from app.integrations.fusion import export as cam_fusion
     prog = cam_db.program(q.get("result_id", ""), q.get("part_id", ""), ver)
     if not prog:
         raise ValueError("No such program version")
@@ -55,7 +56,7 @@ def fusion_job(req, q, ver):                                                # th
 @get(r"/api/cam/fusion_status")
 @_cam
 def fusion_status(req, q, ver):
-    from app.cam import fusion as cam_fusion
+    from app.integrations.fusion import export as cam_fusion
     return req._json(200, cam_fusion.status(q.get("name", "")))
 
 
@@ -64,7 +65,7 @@ def fusion_status(req, q, ver):
 def download(req, q, ver):
     if not ver:
         return req._json(404, {"error": "not found"})
-    from app.cam import service as cam
+    from app.domain.cam import service as cam
     name, data = cam.download(q.get("result_id", ""), q.get("part_id", ""), ver)
     return req._send(200, data, "text/plain; charset=utf-8", {"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
 

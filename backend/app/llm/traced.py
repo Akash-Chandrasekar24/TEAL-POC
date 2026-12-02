@@ -1,4 +1,4 @@
-"""Every model call into the run's trace (app.trace): what was asked, what was shown, what came back, what it cost. Outermost client layer."""
+"""Every model call into the run's trace (app.core.trace): what was asked, what was shown, what came back, what it cost. Outermost client layer."""
 from __future__ import annotations
 
 import hashlib
@@ -7,8 +7,8 @@ import time
 import threading
 from typing import Sequence
 
-from app import trace
-from .base import FilePart, LLMClient, LLMError, LLMResponse, Part
+from app.core import trace
+from app.llm.base import FilePart, LLMClient, LLMError, LLMResponse, Part
 
 
 def _image_info(p: FilePart) -> dict:

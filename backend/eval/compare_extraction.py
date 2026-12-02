@@ -12,15 +12,15 @@ import uuid
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from PIL import Image
-from app import config, trace
-from app.agent.orchestrator import Orchestrator
-from app.agent.workers import ExtractionAgent
-from app.ingest import load_pages
+from app.core import config, trace
+from app.agents.orchestrator import Orchestrator
+from app.agents.workers import ExtractionAgent
+from app.domain.ingest import load_pages
 from app.llm import make_client
-from app.perception.ocr import read_ocr
-from app.perception.evidence import EvidenceStore
+from app.domain.perception.ocr import read_ocr
+from app.domain.perception.evidence import EvidenceStore
 from eval.hybrid_score import score
-from app.parallel import ordered_map
+from app.core.parallel import ordered_map
 
 
 def trial(path, strategy, out, reference=None, budget=40, transport="verbose"):
@@ -91,8 +91,8 @@ def main():
     reference=json.loads(args.reference.read_text(encoding="utf-8")) if args.reference else None
     reports=[]
     if args.warm_ocr:
-        from app.perception.ocr import prewarm_ocr
-        from app.perception import hybrid
+        from app.domain.perception.ocr import prewarm_ocr
+        from app.domain.perception import hybrid
         prewarm_ocr()
         make_client(config.WORKER_LLM_PROVIDER,cache=False,reasoning_effort=config.EXTRACTION_REASONING_EFFORT)
     for iteration in range(1,args.repeat+1):
