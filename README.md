@@ -136,11 +136,15 @@ cd backend
 ```
 
 In Fusion (once): Utilities > Add-Ins > Scripts and Add-Ins > Add-Ins > TealCam > Run, tick Run on Startup. Choose Fusion in the
-app's header, then **Send to Fusion** on a part's machining step: the part's STEP and the job go to `%USERPROFILE%\FusionInbox`
-(`FUSION_INBOX` overrides), the add-in builds the setups, operations and toolpaths, posts the G-code, and the program comes back to
-the app as a new version: checked against the machine, downloadable, and approved there like any other. Steps Fusion refused,
-operations not sent and Fusion's own warnings are listed by name; a job can be cancelled. The add-in reloads `fusion_script.py`
-before every job, so an update needs no Fusion restart. Parameter names and strategy ids are unverified until a real Fusion run.
+app's header, pick the material and machine in a part's machining step, then **Plan in Fusion**: the part's STEP, the material, the
+machine, the tool library and the cutting data go to `%USERPROFILE%\FusionInbox` (`FUSION_INBOX` overrides). Inside Fusion the add-in
+reads the part (size, holes by Autodesk's hole recognition, inside corners, turned or not), **plans** it (`fusion_planner.py`:
+setups, operations, tools, speeds and feeds by the same rules as the app), builds the setups and operations, generates the
+toolpaths and posts the G-code. Plan and program come back to the app as a new version: checked against the machine,
+downloadable, approved there like any other. Steps Fusion refused, operations not sent and Fusion's own warnings are listed by
+name; a job can be cancelled. The add-in reloads `fusion_planner.py` and `fusion_script.py` before every job, so an update needs
+no Fusion restart. The "Fusion job" download is the other way round (the app's own plan, run by hand in Fusion). Parameter names
+and strategy ids are unverified until a real Fusion run.
 
 ## Review dimensions and generate a build-list draft
 

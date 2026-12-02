@@ -123,6 +123,13 @@ def guess_material(text: str) -> tuple[str, str]:
                          "something else.")
 
 
+def _tap_drill(tap: dict, drills: dict) -> dict | None:
+    """The tap drill: the library drill closest to nominal - pitch, within 0.1 mm (M8 x 1.25 -> the standard 6.8, not 6.75)."""
+    want = tap["diameter"] - tap["pitch"]
+    best = min(drills.values(), key=lambda t: abs(t["diameter"] - want), default=None)
+    return best if best and abs(best["diameter"] - want) <= 0.1 + 1e-9 else None
+
+
 def rule_choice(f: dict, machines: list[dict], group: str, material_id: str = "steel_med") -> dict:
     """The safe choice without the AI (and the fallback when the AI's choice breaks a rule)."""
     tools = {t["id"]: t for t in db.tools()}
@@ -157,8 +164,9 @@ def rule_choice(f: dict, machines: list[dict], group: str, material_id: str = "s
     hole_plan = []
     for h in a["holes"]:
         d = round(h["d"], 2)
-        if h.get("thread") and d in taps and round(d - taps[d]["pitch"], 2) in drills and h["through"]:
-            hole_plan.append({"key": h["key"], "setup": 1, "action": "tap", "drill": drills[round(d - taps[d]["pitch"], 2)]["id"], "tap": taps[d]["id"]})
+        tap_drill = _tap_drill(taps[d], drills) if d in taps else None
+        if h.get("thread") and tap_drill and h["through"]:
+            hole_plan.append({"key": h["key"], "setup": 1, "action": "tap", "drill": tap_drill["id"], "tap": taps[d]["id"]})
         elif h["through"] and d in drills:
             hole_plan.append({"key": h["key"], "setup": 1, "action": "drill", "drill": drills[d]["id"]})
         else:
@@ -277,7 +285,7 @@ def check_choice(c: dict, f: dict, machines: list[dict], group: str) -> list[str
             tp, d = tools.get(hp.get("tap")), tools.get(hp.get("drill"))
             if not tp or tp["type"] != "tap" or abs(tp["diameter"] - h["d"]) > 0.02:
                 errs.append(f"hole {h['key']} (D{h['d']:g}) needs a tap of that nominal size")
-            elif not d or abs(d["diameter"] - (tp["diameter"] - tp["pitch"])) > 0.05:
+            elif not d or abs(d["diameter"] - (tp["diameter"] - tp["pitch"])) > 0.1 + 1e-9:
                 errs.append(f"hole {h['key']}: the tap drill for {tp['name']} is D{tp['diameter'] - tp['pitch']:g}")
         elif hp.get("action") != "mill":
             errs.append(f"hole {h['key']}: action must be drill, tap or mill")
@@ -583,6 +591,20 @@ def save_posted(rid: str, part_id: str, base_version: int, code: str, note: str,
                             note=note, author=author)
     m = db.machine(saved["machine_id"])
     return {"program": _public(saved), "check": gcode.read(saved["code"], m, saved["plan"])}
+
+
+def save_fusion_plan(rid: str, part_id: str, job_id: str, machine_id: str, material_id: str, code: str, plan: dict, note: str) -> dict:
+    """A program Fusion planned and posted: its plan (setups, operations, tools, speeds, stock) and its G-code become a new draft
+    version, checked against the machine like any other."""
+    if not isinstance(code, str) or not code.strip() or len(code) > 20_000_000:
+        raise ValueError("The posted program is empty or too large")
+    if not isinstance(plan, dict) or not isinstance(plan.get("ops"), list):
+        raise ValueError("Fusion's plan is missing its operations")
+    db.machine(machine_id)
+    db.material(material_id)
+    saved = db.save_program(rid, part_id, job_id, machine_id, material_id, code.replace("\r\n", "\n"), {**plan, "source": "fusion"},
+                            note=note, author="fusion")
+    return {"program": _public(saved), "check": gcode.read(saved["code"], db.machine(machine_id), saved["plan"])}
 
 
 def approve(rid: str, part_id: str, version: int, who: str) -> dict:

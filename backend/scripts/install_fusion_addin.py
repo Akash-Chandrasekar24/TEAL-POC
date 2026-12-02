@@ -27,6 +27,7 @@ def install(addins: Path) -> Path:
     target.mkdir(parents=True, exist_ok=True)
     shutil.copy2(SRC / "fusion_addin.py", target / f"{NAME}.py")             # Fusion runs <folder>/<folder>.py
     shutil.copy2(SRC / "fusion_script.py", target / "fusion_script.py")
+    shutil.copy2(SRC / "fusion_planner.py", target / "fusion_planner.py")     # the plan is made inside Fusion
     manifest = target / f"{NAME}.manifest"
     old = json.loads(manifest.read_text(encoding="utf-8")) if manifest.is_file() else {}
     manifest.write_text(json.dumps({"autodeskProduct": "Fusion", "type": "addin", "id": old.get("id") or str(uuid.uuid4()), "author": "",

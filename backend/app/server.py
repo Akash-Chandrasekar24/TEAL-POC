@@ -995,6 +995,17 @@ def cam_action(body: dict, llm_name=None) -> dict:
             raise ValueError("No such program version")
         step, meta = _step_and_meta(prog["job_id"])
         return {"fusion_job": cam_fusion.push(prog, step, meta)}
+    if action == "fusion_plan":                                                # Fusion plans it: the part, the person's material, the machine
+        from app.integrations.fusion import export as cam_fusion
+        item = next((it for it in (load_batch(rid) or {}).get("items", []) if it["part_id"] == part), None)
+        if not item or not item.get("job_id"):
+            raise ValueError("Build this part in SolidWorks first: Fusion machines the built model")
+        material_id, machine_id = str(body.get("material_id") or ""), str(body.get("machine_id") or "")
+        if not material_id or not machine_id:
+            raise ValueError("Choose the material and the machine")
+        step, meta = _step_and_meta(item["job_id"])
+        job = cam_fusion.plan_job(rid, part, item["job_id"], material_id, machine_id, meta)
+        return {"fusion_job": cam_fusion.push_job(job, step, f"{part}-plan-{int(time.time())}")}
     if action == "fusion_cancel":                                              # the add-in will not start it / stops before its next step
         from app.integrations.fusion import export as cam_fusion
         return cam_fusion.cancel(str(body.get("name", "")))

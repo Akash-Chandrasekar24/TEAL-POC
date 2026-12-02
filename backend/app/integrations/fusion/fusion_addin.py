@@ -3,7 +3,8 @@ send a part to Fusion without anyone opening a script. Install with backend/scri
 add-in folder: TealCam.py = this file, its manifest, and fusion_script.py), then in Fusion: Utilities > Add-Ins > TealCam > Run
 (tick Run on Startup). Inbox: %USERPROFILE%/FusionInbox, or FUSION_INBOX.
 
-fusion_script.py is reloaded before every job: install a newer one and the next job uses it, without restarting Fusion.
+fusion_planner.py (the machining plan) and fusion_script.py (building it in Fusion) are reloaded before every job: install newer ones
+and the next job uses them, without restarting Fusion.
 A job with a `cancel` file is never started (the app's Cancel button writes it)."""
 import importlib
 import json
@@ -18,6 +19,7 @@ import adsk.core
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:                                                    # fusion_script.py sits beside this file
     sys.path.insert(0, HERE)
+import fusion_planner  # noqa: E402
 import fusion_script  # noqa: E402
 
 INBOX = Path(os.getenv("FUSION_INBOX") or Path.home() / "FusionInbox")
@@ -33,14 +35,15 @@ def _waiting(job: Path) -> bool:
 
 class _Handler(adsk.core.CustomEventHandler):
     def notify(self, args):
-        global fusion_script
+        global fusion_script, fusion_planner
         for job in sorted(INBOX.glob("*/job.json")):
             if not _waiting(job):
                 continue
             d = job.parent
             (d / "running").write_text("1")
             try:
-                fusion_script = importlib.reload(fusion_script)             # the newest installed script, every job
+                fusion_planner = importlib.reload(fusion_planner)           # the newest installed planner and script, every job
+                fusion_script = importlib.reload(fusion_script)
                 fusion_script.run_job(str(d), quiet=True)                   # result.json is written even when steps fail
             except Exception:
                 (d / "result.json").write_text(json.dumps({"fatal": traceback.format_exc(limit=3), "steps": []}), encoding="utf-8")

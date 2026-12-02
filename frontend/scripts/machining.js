@@ -83,7 +83,7 @@ function camStepHead(root, s) {
   const useFusion = window.cadSystem?.() === "fusion";                       // chosen in the header: Fusion CAM is then the main action
   const fusion = el("a", { class: useFusion ? "btn small" : "btn secondary small", title: "Job file and script for Autodesk Fusion CAM",
     href: `/api/cam/fusion?result_id=${s.r.id}&part_id=${encodeURIComponent(s.it.part_id)}&version=${p.version}`, text: "Fusion job" });
-  const send = !useFusion ? null : el("button", { type: "button", class: "btn small", title: "Send this part to the open Fusion (its add-in builds the toolpaths and posts the code)", text: "Send to Fusion" });
+  const send = !useFusion ? null : el("button", { type: "button", class: "btn small", title: "Fusion plans this part with the material and machine chosen here (setups, tools, speeds), builds the toolpaths and posts the code", text: "Plan in Fusion" });
   const fstatus = el("div", { class: "cam-fusion", role: "status", "aria-live": "polite" });
   if (send) send.addEventListener("click", () => camFusionRun(root, s, p, send, fstatus));
   return el("header", { class: "mstep-head" }, picker,
@@ -107,7 +107,8 @@ async function camFusionRun(root, s, p, send, box) {
     if (name) { try { await camPost({ action: "fusion_cancel", name }); } catch (e) { line(e.message, "cam-alert"); } }
   });
   try {
-    ({ fusion_job: name } = await camPost({ action: "fusion_push", result_id: s.r.id, part_id: s.it.part_id, version: p.version }));
+    ({ fusion_job: name } = await camPost({ action: "fusion_plan", result_id: s.r.id, part_id: s.it.part_id,   // Fusion plans it
+                                            material_id: p.material.id, machine_id: p.machine.id }));
     const state = el("p", { text: "Waiting for Fusion…" });
     box.append(state, cancel);
     const t0 = Date.now();
@@ -126,7 +127,7 @@ async function camFusionRun(root, s, p, send, box) {
     if (st.state !== "done") { line("Cancelled: Fusion will not run this job."); return; }
     if (st.stopped) line(`Fusion stopped: ${st.stopped}`, "cam-alert");
     if (st.version) {
-      line(`Fusion's program came back as version ${st.version}: ${st.check.errors} error(s), ${st.check.warnings} warning(s) in the checks.`);
+      line(`Fusion planned and posted the program: it came back as version ${st.version}, ${st.check.errors} error(s), ${st.check.warnings} warning(s) in the checks.`);
       const open = el("button", { type: "button", class: "btn small", text: `Show version ${st.version}` });
       open.addEventListener("click", () => { CAM_STEP.root = null; window.camStepOpen(root.parentNode); });
       box.append(open);

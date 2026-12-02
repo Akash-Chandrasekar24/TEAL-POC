@@ -10,6 +10,11 @@ import adsk.cam
 import adsk.core
 import adsk.fusion
 
+try:
+    import fusion_planner                                                       # beside this file in the add-in folder
+except ImportError:                                                             # run from the app (tests)
+    from app.integrations.fusion import fusion_planner
+
 HERE = os.path.dirname(os.path.abspath(__file__))                            # job folder; the add-in passes the inbox folder of each job
 R = {"steps": [], "strategies": [], "nc": None}
 
@@ -251,6 +256,80 @@ def op_messages(op):
     return out
 
 
+def _dir(v):
+    """The model direction a vector points along: '+z', '-x', ..."""
+    c = (v.x, v.y, v.z)
+    i = max(range(3), key=lambda k: abs(c[k]))
+    return ("+" if c[i] > 0 else "-") + "xyz"[i]
+
+
+def read_features(body):
+    """What the plan needs from the part, read from Fusion's model (mm): its size, its holes (Autodesk's hole recognition: diameter,
+    the side it opens to, depth, through or blind, threaded, counterbored), the smallest inside corner radius, and whether it is turned."""
+    bx = body.boundingBox
+    size = [abs(bx.maxPoint.x - bx.minPoint.x) * 10, abs(bx.maxPoint.y - bx.minPoint.y) * 10, abs(bx.maxPoint.z - bx.minPoint.z) * 10]
+    holes, note = [], None
+    try:
+        groups = adsk.cam.RecognizedHoleGroup.recognizeHoleGroupsWithInput([body], adsk.cam.RecognizedHolesInput.create())
+        for gi in range(groups.count):
+            group = groups.item(gi)
+            for hi in range(group.count):
+                hole = group.item(hi)
+                segs = [hole.segment(i) for i in range(hole.segmentCount)]
+                cyl = [g for g in segs if g.holeSegmentType == adsk.cam.HoleSegmentType.HoleSegmentTypeCylinder]
+                if not cyl:
+                    continue
+                main = cyl[-1]                                                  # the deepest bore; wider ones above are counterbores
+                d = float(main.topDiameter) * 10
+                holes.append({"d": round(d, 3), "up": _dir(segs[0].axis), "depth": round(sum(float(g.height) for g in segs) * 10, 3),
+                              "through": segs[-1].holeSegmentType == adsk.cam.HoleSegmentType.HoleSegmentTypeCylinder,
+                              "threaded": any(bool(g.isThreaded) for g in segs),
+                              "counterbore": any(float(g.topDiameter) * 10 > d + 0.05 for g in cyl)})
+    except Exception:
+        note = "hole recognition not available (Manufacturing Extension?): no holes planned"
+    radii, axes, turned_ok = [], set(), True
+    thin = min(range(3), key=lambda i: size[i])
+    hole_r = {round(h["d"] / 2, 2) for h in holes}
+    for f in body.faces:
+        g = f.geometry
+        kind = g.objectType
+        if kind == adsk.core.Plane.classType():
+            r = f.evaluator.getNormalAtPoint(f.pointOnFace)
+            n = r[1] if isinstance(r, tuple) else r
+            axes.add(("n", _dir(n)[1]))
+            continue
+        if kind in (adsk.core.Cylinder.classType(), adsk.core.Cone.classType(), adsk.core.Torus.classType()):
+            axes.add(("a", _dir(g.axis)[1]))
+            if kind == adsk.core.Cylinder.classType():
+                r = round(float(g.radius) * 10, 3)
+                if _dir(g.axis)[1] == "xyz"[thin] and round(r, 2) not in hole_r:
+                    radii.append(r)
+        else:
+            turned_ok = False                                                   # a free-form face: not a turned part
+    turned = None
+    letters = {a for _, a in axes}
+    if turned_ok and len(letters) == 1 and any(k == "a" for k, _ in axes):
+        k = "xyz".index(letters.pop())
+        others = [size[i] for i in range(3) if i != k]
+        if abs(others[0] - others[1]) < 0.1:
+            turned = {"axis": "xyz"[k], "length": round(size[k], 3), "max_diameter": round(others[0], 3), "bore_diameter_min": None}
+    return {"size": [round(v, 3) for v in size], "holes": holes, "inside_corner_min_radius": min(radii) if radii else None,
+            "turned": turned, "note": note}
+
+
+def plan_here(job, body):
+    """Plan mode: read the part, plan with fusion_planner, and turn the plan into the operations this script builds."""
+    inp = job["inputs"]
+    features = read_features(body)
+    R["features"] = {k: features[k] for k in ("size", "inside_corner_min_radius", "turned", "note")} | {"holes": len(features["holes"])}
+    plan = fusion_planner.plan(features, inp["material"], inp["machine"], inp["tools"], inp["cutting"])
+    if features.get("note"):
+        plan["warnings"].append(features["note"])
+    R["plan"] = plan
+    job.update(fusion_planner.to_fusion(plan, {t["id"]: t for t in inp["tools"]}))
+    job["post"]["capability"] = "turning" if job["process"] == "turning" else "milling"
+
+
 def run(context):
     run_job(HERE)
 
@@ -279,6 +358,14 @@ def run_job(folder, quiet=False):
             ui.messageBox("Stopped: " + R["stopped"])
         return
     R["steps"].append({"step": "check the import against SolidWorks", "ok": True})
+    if job.get("mode") == "plan":                                               # Fusion makes the plan itself
+        step("plan the machining (material, tools, setups, speeds)", lambda: plan_here(job, body))
+        if not job.get("ops"):
+            R["stopped"] = "no plan: " + next((x.get("error", "").strip().split("\n")[-1] for x in R["steps"] if not x["ok"]), "nothing to machine")
+            json.dump(R, open(os.path.join(HERE, "result.json"), "w", encoding="utf-8"), indent=1)
+            if not quiet:
+                ui.messageBox("Stopped: " + R["stopped"])
+            return
     lib = adsk.cam.CAMManager.get().libraryManager.toolLibraries.toolLibraryAtURL(
         adsk.core.URL.create("systemlibraryroot://Samples/Milling Tools (Metric).json"))
     ops_made, setups = [], {}
