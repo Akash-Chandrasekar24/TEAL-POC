@@ -1006,6 +1006,23 @@ def cam_action(body: dict, llm_name=None) -> dict:
         step, meta = _step_and_meta(item["job_id"])
         job = cam_fusion.plan_job(rid, part, item["job_id"], material_id, machine_id, meta)
         return {"fusion_job": cam_fusion.push_job(job, step, f"{part}-plan-{int(time.time())}")}
+    if action == "fusion_analyse":                                             # step 1: Fusion reads the part and lists what it offers
+        from app.integrations.fusion import export as cam_fusion
+        item = next((it for it in (load_batch(rid) or {}).get("items", []) if it["part_id"] == part), None)
+        if not item or not item.get("job_id"):
+            raise ValueError("Build this part in SolidWorks first: Fusion machines the built model")
+        step, meta = _step_and_meta(item["job_id"])
+        material_text = ""
+        try:
+            result = json.loads((RESULTS / f"{rid}.json").read_text(encoding="utf-8"))
+            material_text = ((result.get("drawing_model") or {}).get("title_block") or {}).get("material") or ""
+        except (OSError, ValueError):
+            pass
+        job = cam_fusion.analyse_job(rid, part, item["job_id"], material_text, meta)
+        return {"fusion_job": cam_fusion.push_job(job, step, f"{part}-analyse-{int(time.time())}")}
+    if action == "fusion_confirm":                                             # step 2: the person confirmed the recommendation: build
+        from app.integrations.fusion import export as cam_fusion
+        return {"fusion_job": cam_fusion.confirm(str(body.get("name", "")), body.get("choice") if isinstance(body.get("choice"), dict) else {})}
     if action == "fusion_cancel":                                              # the add-in will not start it / stops before its next step
         from app.integrations.fusion import export as cam_fusion
         return cam_fusion.cancel(str(body.get("name", "")))

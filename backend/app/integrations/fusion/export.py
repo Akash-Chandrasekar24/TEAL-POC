@@ -33,13 +33,23 @@ def job(p: dict, meta: dict | None = None) -> dict:
             "post": _post(p["part_id"], f"v{p['version']}", out["process"]), "our_program": f"{p['part_id']}-v{p['version']}.nc"}
 
 
-def plan_job(rid: str, part_id: str, job_id: str, material_id: str, machine_id: str, meta: dict | None = None) -> dict:
+def analyse_job(rid: str, part_id: str, job_id: str, material_text: str = "", meta: dict | None = None) -> dict:
+    """The first Fusion job: import the part, check it, read its features and list Fusion's machines, tools and materials, then stop
+    (the document stays open). The recommendation is made from its result; the person confirms it; then confirm() builds."""
+    return {"mode": "analyse", "part": part_id, "units": "mm", "model": f"{part_id}.step", "expect": meta or {}, "setups": [], "ops": [],
+            "source": {"result_id": rid, "part_id": part_id, "job_id": job_id, "material_text": material_text}}
+
+
+def plan_job(rid: str, part_id: str, job_id: str, material_id: str, machine_id: str, meta: dict | None = None, *, chosen: dict | None = None,
+             fusion_machine_url: str | None = None, stock_material: str | None = None, reuse: str | None = None) -> dict:
     """A job that Fusion PLANS itself: the part, the person's material, the machine, the tool library and the cutting data go along;
     the add-in reads the part's features, plans (fusion_planner.plan), builds, generates and posts. The plan comes back with the G-code."""
     material, machine = db.material(material_id), db.machine(machine_id)
     tag = f"fusion-{int(time.time())}"
     return {"mode": "plan", "part": part_id, "units": "mm", "model": f"{part_id}.step", "material": material["name"],
-            "inputs": {"material": material, "machine": machine, "tools": db.tools(), "cutting": db.rows("SELECT * FROM cutting_data")},
+            "inputs": {"material": material, "machine": machine, "tools": db.tools(), "cutting": db.rows("SELECT * FROM cutting_data"),
+                       "chosen": chosen or {}, "fusion_machine_url": fusion_machine_url, "stock_material": stock_material},
+            "reuse": reuse,
             "process": None, "setups": [], "ops": [], "skipped": [], "stock": {}, "wcs_box_point": BOX_POINT, "expect": meta or {},
             "source": {"result_id": rid, "part_id": part_id, "job_id": job_id, "material_id": material_id, "machine_id": machine_id},
             "post": _post(part_id, tag, None)}
@@ -104,6 +114,10 @@ def status(name: str) -> dict:
            "skipped": r.get("skipped", []), "bad_ops": r.get("bad_ops", []), "op_messages": r.get("op_messages", []),
            "recognized": {k: r[k] for k in ("holes_recognized", "pockets_recognized") if k in r}, "stopped": r.get("stopped")}
     job = json.loads((d / "job.json").read_text(encoding="utf-8"))
+    if job.get("mode") == "analyse" and out["state"] == "done":
+        if out["stopped"] or not r.get("features"):
+            return {**out, "stopped": out["stopped"] or "Fusion could not read the part"}
+        return {**out, **_recommendation_stage(d, job, r)}
     if job.get("mode") == "plan" and out["state"] == "done" and not out["stopped"]:
         agent = _agent_stage(d, job, r)                                       # problems: the agent works on them in Fusion first
         if agent.get("state") == "fixing":
@@ -118,6 +132,54 @@ def status(name: str) -> dict:
     elif out["state"] == "done" and not out["stopped"]:
         out["stopped"] = "Fusion wrote no G-code"
     return out
+
+
+_RECOMMEND = threading.Lock()
+
+
+def _recommendation_stage(d: Path, job: dict, r: dict) -> dict:
+    """recommending (the agent is at work) | recommended (with the recommendation, the part and Fusion's catalog)."""
+    rec = d / "recommendation.json"
+    if rec.is_file():
+        return {"state": "recommended", "recommendation": json.loads(rec.read_text(encoding="utf-8")), "features": r["features"],
+                "catalog": r.get("catalog") or {}}
+    with _RECOMMEND:
+        running = d / "recommend.running"
+        if not running.exists() and not rec.exists():
+            running.write_text("1", encoding="utf-8")
+            threading.Thread(target=_run_recommendation, args=(d, job, r), daemon=True).start()
+    return {"state": "recommending"}
+
+
+def _run_recommendation(d: Path, job: dict, r: dict) -> None:
+    from app.agents import fusion_recommender
+    try:
+        out = fusion_recommender.recommend(r["features"], r.get("catalog") or {}, (job.get("source") or {}).get("material_text", ""))
+    except Exception as ex:                                                   # never leave the page waiting forever
+        out = {"error": f"no recommendation: {ex}"[:500]}
+    (d / "recommendation.json").write_text(json.dumps(out, default=str), encoding="utf-8")
+    (d / "recommend.running").unlink(missing_ok=True)
+
+
+def confirm(name: str, choice: dict) -> str:
+    """The person's confirmed choice (the recommendation, as is or changed) starts the build: a Fusion-planned job on the analysed
+    document with exactly this machine, material, tools, Fusion machine and stock material. Returns the new job's folder name."""
+    d = INBOX / Path(name).name
+    if not (d / "job.json").is_file() or not (d / "recommendation.json").is_file():
+        raise ValueError("No analysed Fusion job with a recommendation")
+    job = json.loads((d / "job.json").read_text(encoding="utf-8"))
+    src = job["source"]
+    machine, material = db.machine(str(choice.get("machine_id") or "")), db.material(str(choice.get("material_id") or ""))
+    lib = {t["id"]: t for t in db.tools()}
+    tools = {k: v for k, v in (choice.get("tools") or {}).items() if k in ("face", "rough", "finish") and v}
+    for role, tid in tools.items():
+        if tid not in lib:
+            raise ValueError(f"No tool {tid!r} for {role}")
+    step = (d / job["model"]).read_bytes()
+    j = plan_job(src["result_id"], src["part_id"], src["job_id"], material["id"], machine["id"], job.get("expect"), chosen={"tools": tools},
+                 fusion_machine_url=choice.get("fusion_machine_url") or None, stock_material=choice.get("stock_material") or None, reuse=d.name)
+    j["confirmed"] = {k: choice.get(k) for k in ("machine_id", "material_id", "tools", "fusion_machine_url", "stock_material")}
+    return push_job(j, step, f"{src['part_id']}-build-{int(time.time())}")
 
 
 def problems_of(r: dict) -> list:

@@ -83,7 +83,7 @@ function camStepHead(root, s) {
   const useFusion = window.cadSystem?.() === "fusion";                       // chosen in the header: Fusion CAM is then the main action
   const fusion = el("a", { class: useFusion ? "btn small" : "btn secondary small", title: "Job file and script for Autodesk Fusion CAM",
     href: `/api/cam/fusion?result_id=${s.r.id}&part_id=${encodeURIComponent(s.it.part_id)}&version=${p.version}`, text: "Fusion job" });
-  const send = !useFusion ? null : el("button", { type: "button", class: "btn small", title: "Fusion plans this part with the material and machine chosen here (setups, tools, speeds), builds the toolpaths and posts the code", text: "Plan in Fusion" });
+  const send = !useFusion ? null : el("button", { type: "button", class: "btn small", title: "Fusion reads the part and the AI recommends machine, material and tools; after you confirm, Fusion machines it and posts the code", text: "Analyse in Fusion" });
   const fstatus = el("div", { class: "cam-fusion", role: "status", "aria-live": "polite" });
   if (send) send.addEventListener("click", () => camFusionRun(root, s, p, send, fstatus));
   return el("header", { class: "mstep-head" }, picker,
@@ -93,37 +93,81 @@ function camStepHead(root, s) {
     el("div", { class: "cam-actions" }, again, ...(useFusion ? [send, fusion, dl] : [dl, fusion])), fstatus);
 }
 
-// Send to Fusion: push the job, follow it (waiting -> running -> done), then show what came back: the posted program as a new
-// version with its check counts, every step Fusion refused (by name), the operations not sent, and Fusion's own warnings.
+// Machining in Fusion, in two steps with the person in between:
+// 1. Analyse in Fusion: Fusion reads the part and lists its machines, tools and materials; the agent recommends machine, material and
+//    tools (each with its reason). 2. The person confirms or changes the recommendation; Fusion builds the job with exactly those
+//    choices, posts it, the agent fixes what Fusion reports; the program comes back as a new version.
 const FUSION_PICKUP_S = 90;                                                   // no pick-up by then: say why it may be waiting
-async function camFusionRun(root, s, p, send, box) {
-  send.disabled = true;
-  box.replaceChildren();
-  let name = null, cancelled = false;
-  const line = (text, cls) => box.append(el("p", { class: cls || "", text }));
+async function camFusionFollow(name, box, until) {
+  let cancelled = false;
+  const state = el("p", { text: "Waiting for Fusion…" });
   const cancel = el("button", { type: "button", class: "btn secondary small", text: "Cancel" });
   cancel.addEventListener("click", async () => {
     cancelled = true; cancel.disabled = true;
-    if (name) { try { await camPost({ action: "fusion_cancel", name }); } catch (e) { line(e.message, "cam-alert"); } }
+    try { await camPost({ action: "fusion_cancel", name }); } catch (e) { box.append(el("p", { class: "cam-alert", text: e.message })); }
   });
+  box.replaceChildren(state, cancel);
+  const t0 = Date.now();
+  let st = { state: "waiting" };
   try {
-    ({ fusion_job: name } = await camPost({ action: "fusion_plan", result_id: s.r.id, part_id: s.it.part_id,   // Fusion plans it
-                                            material_id: p.material.id, machine_id: p.machine.id }));
-    const state = el("p", { text: "Waiting for Fusion…" });
-    box.append(state, cancel);
-    const t0 = Date.now();
-    let st = { state: "waiting" };
-    while (!["done", "cancelled"].includes(st.state)) {
+    while (![...until, "cancelled"].includes(st.state)) {
       await new Promise((ok) => setTimeout(ok, 2000));
       st = await camGet(`/api/cam/fusion_status?name=${encodeURIComponent(name)}`);
       const secs = Math.round((Date.now() - t0) / 1000);
-      state.textContent = st.state === "fixing" ? `Fusion finished with ${st.problems} problem(s): the AI is working on them in Fusion… (${secs} s)`
+      state.textContent = st.state === "recommending" ? `Fusion has read the part: the AI is choosing machine, material and tools… (${secs} s)`
+        : st.state === "fixing" ? `Fusion finished with ${st.problems} problem(s): the AI is working on them in Fusion… (${secs} s)`
         : st.state === "running" ? `Fusion is working… (${secs} s)`
         : st.state === "waiting" && secs > FUSION_PICKUP_S ? `Fusion has not taken the job after ${secs} s: is Fusion open with the TealCam add-in running? (Cancel to stop waiting)`
         : st.state === "waiting" ? `Waiting for Fusion… (${secs} s)` : state.textContent;
-      if (cancelled && st.state === "waiting") break;
+      if (cancelled && st.state === "waiting") return { state: "cancelled" };
     }
-    cancel.remove();
+  } finally { cancel.remove(); }
+  return st;
+}
+
+function camFusionCard(s, st, onConfirm) {
+  const rec = st.recommendation || {};
+  const reasons = rec.reasons || {};
+  const pick = (label, options, value, why) => {
+    const sel = el("select", {}, options.map(([v, t]) => el("option", { value: v, text: t })));
+    sel.value = value ?? "";
+    return [el("label", { class: "cam-rec-row" }, el("span", { text: label }), sel, why ? el("small", { class: "cam-hint", text: why }) : null), sel];
+  };
+  const part = st.features || {};
+  const holes = (part.holes || []).length;
+  const head = el("p", { text: `Fusion read the part: ${(part.size || []).map((v) => Math.round(v * 10) / 10).join(" x ")} mm, ${holes} hole(s)`
+    + (part.turned ? `, turned about ${part.turned.axis.toUpperCase()}` : "") + `. ${rec.source === "ai" ? "The AI recommends" : "The rules recommend"}:` });
+  const [mRow, mSel] = pick("Machine", s.lib.machines.map((m) => [m.id, `${m.name} (${m.kind})`]), rec.machine_id, reasons.machine);
+  const [matRow, matSel] = pick("Material", s.lib.materials.map((m) => [m.id, `${m.name} (ISO ${m.iso_group})`]), rec.material_id, reasons.material);
+  const mills = s.lib.tools.filter((t) => ["end_mill", "face_mill"].includes(t.type)).map((t) => [t.id, t.name]);
+  const roles = ["face", "rough", "finish"].map((r) => pick(`${r[0].toUpperCase()}${r.slice(1)} tool`, [["", "(the rules choose)"], ...mills], (rec.tools || {})[r], r === "rough" ? reasons.tools : ""));
+  const cat = st.catalog || {};
+  const [fmRow, fmSel] = pick("Fusion machine", [["", "(none: the generic post)"], ...(cat.machines || []).map((m) => [m.url, `${m.vendor || ""} ${m.model || ""}`.trim() || m.url])], rec.fusion_machine_url, "");
+  const [smRow, smSel] = pick("Fusion stock material", [["", "(not set)"], ...(cat.materials || []).map((m) => [m, m])], rec.stock_material, reasons.fusion);
+  const notes = (rec.notes || []).length ? el("ul", { class: "cam-alert" }, rec.notes.map((n) => el("li", { text: n }))) : null;
+  const go = el("button", { type: "button", class: "btn small", text: "Confirm and machine in Fusion" });
+  go.addEventListener("click", () => {
+    go.disabled = true;
+    onConfirm({ machine_id: mSel.value, material_id: matSel.value, fusion_machine_url: fmSel.value || null, stock_material: smSel.value || null,
+                tools: Object.fromEntries(["face", "rough", "finish"].map((r, i) => [r, roles[i][1].value]).filter(([, v]) => v)) });
+  });
+  return el("div", { class: "cam-rec" }, head, mRow, matRow, ...roles.map((r) => r[0]), fmRow, smRow, notes, go);
+}
+
+async function camFusionRun(root, s, p, send, box) {
+  send.disabled = true;
+  box.replaceChildren();
+  const line = (text, cls) => box.append(el("p", { class: cls || "", text }));
+  try {
+    if (!s.lib) s.lib = await camGet("/api/cam/library");
+    const { fusion_job: analysed } = await camPost({ action: "fusion_analyse", result_id: s.r.id, part_id: s.it.part_id });
+    let st = await camFusionFollow(analysed, box, ["recommended", "done"]);
+    if (st.state === "cancelled") { box.replaceChildren(); line("Cancelled: Fusion will not run this job."); return; }
+    if (st.state !== "recommended") { box.replaceChildren(); line(`Fusion stopped: ${st.stopped || "no recommendation"}`, "cam-alert"); return; }
+    if (st.recommendation && st.recommendation.error) { box.replaceChildren(); line(st.recommendation.error, "cam-alert"); return; }
+    const choice = await new Promise((ok) => box.replaceChildren(camFusionCard(s, st, ok)));
+    const { fusion_job: name } = await camPost({ action: "fusion_confirm", name: analysed, choice });
+    st = await camFusionFollow(name, box, ["done"]);
     box.replaceChildren();
     if (st.state !== "done") { line("Cancelled: Fusion will not run this job."); return; }
     if (st.stopped) line(`Fusion stopped: ${st.stopped}`, "cam-alert");
@@ -136,19 +180,19 @@ async function camFusionRun(root, s, p, send, box) {
         el("ul", {}, acts.map((a) => el("li", { text: `${a.tool}${a.why ? " – " + a.why : ""}${a.result && (a.result.refused || a.result.error) ? " (" + (a.result.refused || a.result.error) + ")" : ""}` })))));
     }
     if (st.version) {
-      line(`Fusion planned and posted the program: it came back as version ${st.version}, ${st.check.errors} error(s), ${st.check.warnings} warning(s) in the checks.`);
+      line(`Fusion machined it with your choices: the program came back as version ${st.version}, ${st.check.errors} error(s), ${st.check.warnings} warning(s) in the checks.`);
       const open = el("button", { type: "button", class: "btn small", text: `Show version ${st.version}` });
       open.addEventListener("click", () => { CAM_STEP.root = null; window.camStepOpen(root.parentNode); });
       box.append(open);
     }
     const list = (title, items, text) => {
-      if (!items.length) return;
+      if (!items || !items.length) return;
       box.append(el("p", { class: "cam-alert", text: title }), el("ul", {}, items.map((x) => el("li", { text: text(x) }))));
     };
-    list(`${st.failed.length} step(s) Fusion refused:`, st.failed, (x) => `${x.step}${x.error ? ": " + x.error.trim().split("\n").pop() : ""}`);
-    list(`${st.skipped.length} operation(s) not sent to Fusion:`, st.skipped, (x) => `${x.title}: ${x.why}`);
-    list(`Fusion's messages on ${st.op_messages.length} operation(s):`, st.op_messages, (x) => `${x.op} (${x.level}): ${x.text}`);
-    if (st.bad_ops.length) list("Operations without a valid toolpath:", st.bad_ops, (x) => x);
-  } catch (error) { cancel.remove(); line(error.message, "cam-alert"); }
+    list(`${(st.failed || []).length} step(s) Fusion refused:`, st.failed, (x) => `${x.step}${x.error ? ": " + x.error.trim().split("\n").pop() : ""}`);
+    list(`${(st.skipped || []).length} operation(s) not sent to Fusion:`, st.skipped, (x) => `${x.title}: ${x.why}`);
+    list(`Fusion's messages on ${(st.op_messages || []).length} operation(s):`, st.op_messages, (x) => `${x.op} (${x.level}): ${x.text}`);
+    list("Operations without a valid toolpath:", st.bad_ops, (x) => x);
+  } catch (error) { line(error.message, "cam-alert"); }
   finally { send.disabled = false; }
 }

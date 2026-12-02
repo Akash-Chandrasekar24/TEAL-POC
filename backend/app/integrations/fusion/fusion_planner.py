@@ -65,16 +65,17 @@ def cutting_values(tool: dict, data: dict, machine: dict, ae=None) -> dict:
 
 
 # ------------------------------------------------------------------ the plan
-def plan(features: dict, material: dict, machine: dict, tools: list, cutting: list) -> dict:
-    """The machining plan for one part from Fusion's features. Returns the plan as the app keeps a program's plan: choice, setups, ops
-    (each with its tool's geometry), stock, notes and warnings."""
+def plan(features: dict, material: dict, machine: dict, tools: list, cutting: list, chosen: dict | None = None) -> dict:
+    """The machining plan for one part from Fusion's features. `chosen`: the tools the person confirmed ({"face"|"rough"|"finish":
+    tool id}); a chosen tool that cannot work on this part is replaced by the rule's choice, with a warning. Returns the plan as the
+    app keeps a program's plan: choice, setups, ops (each with its tool's geometry), stock, notes and warnings."""
     group = material.get("iso_group") or material["group"]
     lathe = machine.get("kind") == "lathe"
     if lathe and not features.get("turned"):
         raise ValueError(f"the part is not round about one axis: it cannot be turned on {machine['name']}; choose a mill")
     if lathe:
         return _turning(features, material, machine, tools, cutting, group)
-    out = _milling(features, material, machine, tools, cutting, group)
+    out = _milling(features, material, machine, tools, cutting, group, (chosen or {}).get("tools") or {})
     if features.get("turned"):
         out["warnings"].append(f"The part is round about its {features['turned']['axis'].upper()} axis: a lathe would make it better than "
                                f"{machine['name']}.")
@@ -102,7 +103,7 @@ def _tap_drill(tap: dict, drills: dict):
     return best if best and abs(best["diameter"] - want) <= 0.1 + 1e-9 else None
 
 
-def _milling(f, material, machine, tools, cutting, group) -> dict:
+def _milling(f, material, machine, tools, cutting, group, picked=None) -> dict:
     by_id = {t["id"]: t for t in tools}
     ems = sorted([t for t in tools if t["type"] == "end_mill"], key=lambda t: t["diameter"])
     drills = {round(t["diameter"], 2): t for t in tools if t["type"] == "drill"}
@@ -122,6 +123,20 @@ def _milling(f, material, machine, tools, cutting, group) -> dict:
     face = by_id.get("fm50") if width >= 25 and "fm50" in by_id else rough
     spot = by_id.get("sp10")
     warnings, notes = [], []
+    reaches = lambda t: t["overall_length"] - HOLDER_MM >= depth
+    fits_corner = lambda t: rmin is None or t["diameter"] / 2 <= rmin - 0.05
+    for role, ok, why in (("face", lambda t: t["type"] in ("face_mill", "end_mill"), "not a face mill or end mill"),
+                          ("rough", lambda t: t["type"] == "end_mill" and reaches(t), f"not an end mill that reaches {depth:g} mm"),
+                          ("finish", lambda t: t["type"] == "end_mill" and reaches(t) and fits_corner(t),
+                           f"not an end mill that reaches {depth:g} mm" + (f" with a radius under the R{rmin:g} corners" if rmin else ""))):
+        want = by_id.get((picked or {}).get(role)) if (picked or {}).get(role) else None
+        if want is None:
+            continue
+        if ok(want):
+            face, rough, finish = (want, rough, finish) if role == "face" else (face, want, finish) if role == "rough" else (face, rough, want)
+            notes.append(f"{role.capitalize()}: {want['name']} (confirmed).")
+        else:
+            warnings.append(f"The confirmed {role} tool {want['name']} is {why}: the rule's choice is used instead.")
     holes = {d: [] for d in DIRS}
     for h in f.get("holes") or []:
         holes.setdefault(h["up"], []).append(h)

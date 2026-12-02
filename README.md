@@ -136,8 +136,17 @@ cd backend
 ```
 
 In Fusion (once): Utilities > Add-Ins > Scripts and Add-Ins > Add-Ins > TealCam > Run, tick Run on Startup. Choose Fusion in the
-app's header, pick the material and machine in a part's machining step, then **Plan in Fusion**: the part's STEP, the material, the
-machine, the tool library and the cutting data go to `%USERPROFILE%\FusionInbox` (`FUSION_INBOX` overrides). Inside Fusion the add-in
+app's header, then **Analyse in Fusion** on a part's machining step:
+
+1. **Analyse**: the part's STEP goes to `%USERPROFILE%\FusionInbox` (`FUSION_INBOX` overrides); Fusion imports it, checks it against
+   SolidWorks' size and volume, reads the part and lists its machines, tool libraries and stock materials; the document stays open.
+2. **Recommend**: the agent (`app/agents/fusion_recommender.py`) recommends the machine, material, face / rough / finish tools and,
+   where Fusion has them, the Fusion machine and stock material, each with its reason; every field is checked in code (a wrong one
+   takes the rule's value); with no model the rules recommend.
+3. **Confirm**: the recommendation shows as a card you can change; **Confirm and machine in Fusion** starts the build.
+4. **Build**: on the same document, with exactly your choices; the steps below.
+
+For the build, the machine's limits, your material, the tool library and the cutting data go along. Inside Fusion the add-in
 reads the part (size, holes by Autodesk's hole recognition, inside corners, turned or not), **plans** it (`fusion_planner.py`:
 setups, operations, tools, speeds and feeds by the same rules as the app), builds the setups and operations, generates the
 toolpaths and posts the G-code. Plan and program come back to the app as a new version: checked against the machine,

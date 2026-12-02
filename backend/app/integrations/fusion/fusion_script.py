@@ -366,7 +366,7 @@ def plan_here(job, body):
     inp = job["inputs"]
     features = read_features(body)
     R["features"] = {k: features[k] for k in ("size", "inside_corner_min_radius", "turned", "note")} | {"holes": len(features["holes"])}
-    plan = fusion_planner.plan(features, inp["material"], inp["machine"], inp["tools"], inp["cutting"])
+    plan = fusion_planner.plan(features, inp["material"], inp["machine"], inp["tools"], inp["cutting"], inp.get("chosen"))
     if features.get("note"):
         plan["warnings"].append(features["note"])
     R["plan"] = plan
@@ -400,6 +400,49 @@ def post_program(app, cam, ops, folder, filename, display_name, turning, vendor=
     return os.path.join(folder, filename + post.extension)
 
 
+def gather_catalog(cam):
+    """What this Fusion offers for the recommendation: its machines, its tool libraries (tool types with their diameters) and the
+    document's stock materials. Each part that this Fusion cannot list is reported, the rest still gathered."""
+    try:
+        import fusion_tools as ft
+    except ImportError:
+        from app.integrations.fusion import fusion_tools as ft
+    out, notes = {"machines": [], "tool_libraries": [], "materials": []}, []
+    try:
+        out["machines"] = ft.get_available_machines()["machines"]
+    except Exception as ex:
+        notes.append(f"machines not listed: {ex}")
+    for url, lib in ft._libraries():
+        types = {}
+        try:
+            for i in range(lib.count):
+                info = ft._tool_info(lib.item(i))
+                types.setdefault(str(info["type"]), set()).add(info["diameter_mm"])
+            out["tool_libraries"].append({"url": url, "tools": lib.count, "types": {k: sorted(v) for k, v in types.items()}})
+        except Exception as ex:
+            notes.append(f"tool library {url} not read: {ex}")
+    try:
+        lib = cam.documentStockMaterialLibrary
+        out["materials"] = [lib.item(i).name for i in range(lib.count)]
+    except Exception as ex:
+        notes.append(f"stock materials not listed: {ex}")
+    out["notes"] = notes
+    return out
+
+
+def find_document(app, job_name):
+    for i in range(app.documents.count):
+        d = app.documents.item(i)
+        try:
+            a = d.attributes.itemByName("TealCam", "job")
+            if a and a.value == job_name:
+                d.activate()
+                return d
+        except Exception:
+            pass
+    return None
+
+
 def run(context):
     run_job(HERE)
 
@@ -413,8 +456,12 @@ def run_job(folder, quiet=False):
     app = adsk.core.Application.get()
     ui = app.userInterface
     job = json.load(open(os.path.join(HERE, "job.json"), encoding="utf-8"))
-    step("import the STEP", lambda: app.importManager.importToNewDocument(
-        app.importManager.createSTEPImportOptions(os.path.join(HERE, job["model"]))))
+    reused = find_document(app, job["reuse"]) if job.get("reuse") else None
+    if reused:
+        R["steps"].append({"step": f"reuse the analysed document ({job['reuse']})", "ok": True})
+    else:
+        step("import the STEP", lambda: app.importManager.importToNewDocument(
+            app.importManager.createSTEPImportOptions(os.path.join(HERE, job["model"]))))
     cam = get_cam(app, ui)
     step("tag the document with the job", lambda: app.activeDocument.attributes.add("TealCam", "job", os.path.basename(HERE)))   # the MCP tools find it by this
     body = cam.designRootOccurrence.bRepBodies.item(0)
@@ -429,6 +476,13 @@ def run_job(folder, quiet=False):
             ui.messageBox("Stopped: " + R["stopped"])
         return
     R["steps"].append({"step": "check the import against SolidWorks", "ok": True})
+    if job.get("mode") == "analyse":                                            # read the part and what this Fusion offers, then stop
+        R["features"] = step("read the part's features", lambda: read_features(body))
+        R["catalog"] = step("list Fusion's machines, tools and materials", lambda: gather_catalog(cam))
+        json.dump(R, open(os.path.join(HERE, "result.json"), "w", encoding="utf-8"), indent=1, default=str)
+        if not quiet:
+            ui.messageBox("Analysed: the recommendation is in the app.")
+        return
     if job.get("mode") == "plan":                                               # Fusion makes the plan itself
         step("plan the machining (material, tools, setups, speeds)", lambda: plan_here(job, body))
         if not job.get("ops"):
@@ -463,6 +517,19 @@ def run_job(folder, quiet=False):
             step(f"setup {s['id']}: WCS origin {job['wcs_box_point']}", lambda: setp(pr, "wcs_origin_boxPoint", job["wcs_box_point"], expr=False))
             return su
         setups[s["id"]] = step(f"setup {s['id']}: {s['title']}", make_setup)
+        inp = job.get("inputs") or {}
+        su = setups[s["id"]]
+        if su and inp.get("fusion_machine_url"):
+            step(f"setup {s['id']}: machine", lambda: setattr(su, "machine", adsk.cam.CAMManager.get().libraryManager.machineLibrary.machineAtURL(
+                adsk.core.URL.create(inp["fusion_machine_url"]))))
+        if su and inp.get("stock_material"):
+            def stock_material(su=su):
+                lib = cam.documentStockMaterialLibrary
+                m = next((lib.item(i) for i in range(lib.count) if lib.item(i).name == inp["stock_material"]), None)
+                if m is None:
+                    raise RuntimeError(f"no stock material {inp['stock_material']!r} in this document")
+                su.stockMaterial = m
+            step(f"setup {s['id']}: stock material", stock_material)
     for o in job["ops"]:
         su = setups.get(o["setup"])
         if not su:

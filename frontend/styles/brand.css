@@ -757,3 +757,10 @@ body[data-step="2"].chat-wide #agent-chat{height:100%!important}
 .cad-pick select{border:1px solid #0f17291a;background:#ffffffb3;border-radius:999px;padding:7px 12px;font:500 12.5px var(--font);color:var(--ink);cursor:pointer}
 .cad-pick select:focus-visible{outline:2px solid var(--brand,#6f2b8b);outline-offset:2px}
 .cad-note{margin:0 0 16px}
+
+/* Machining in Fusion: the recommendation the person confirms (machine, material, tools, each with its reason) */
+.cam-rec { display: grid; gap: .5rem; margin-top: .75rem; max-width: 46rem; }
+.cam-rec-row { display: grid; grid-template-columns: 11rem minmax(0, 1fr); gap: .25rem .75rem; align-items: center; }
+.cam-rec-row > small { grid-column: 2; }
+.cam-rec-row select { min-width: 0; }
+@media (max-width: 600px) { .cam-rec-row { grid-template-columns: 1fr; } .cam-rec-row > small { grid-column: 1; } }
