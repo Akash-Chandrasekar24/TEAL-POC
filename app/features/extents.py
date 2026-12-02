@@ -90,7 +90,55 @@ def feature_box(feature) -> Box | None:
                 ys.append(y)
                 zs.append(z0 + feature.sweep * abs(u) * s)
         return (min(xs), min(ys), min(zs)), (max(xs), max(ys), max(zs))
+    from .ext_features import SideCut, SweptPassage
+    if isinstance(feature, SideCut) and feature.width is not None:          # a side boss: its side outlines, `width` across
+        b = [profile_bounds(list(loop)) for loop in feature.loops]
+        cx, cy = feature.centre
+        y = cy + feature.across
+        return ((min(v[0] for v in b) + cx, y - feature.width / 2, min(v[2] for v in b)),
+                (max(v[1] for v in b) + cx, y + feature.width / 2, max(v[3] for v in b)))
+    from .ext_features import Drill
+    if isinstance(feature, Drill) and feature.operation == "boss":
+        return feature.boss_box()
+    if isinstance(feature, SweptPassage) and feature.operation == "boss" and feature.path_kind == "polyline":
+        r = feature.diameter / 2                                            # bends stay inside the corner points' box
+        xs, ys = [q[0] for q in feature.points], [q[1] for q in feature.points]
+        return (min(xs) - r, min(ys) - r, feature.plane_z - r), (max(xs) + r, max(ys) + r, feature.plane_z + r)
     return None
+
+
+def cut_box(feature) -> Box | None:
+    """The world box (drawing unit) a hole or a drilling can REMOVE material from, or None when it is not known (then nothing is reordered)."""
+    from .ext_features import Drill
+    from .hole import Hole
+    try:
+        if isinstance(feature, Hole):
+            f = factor(feature.unit)
+            frame = PlaneFrame(feature.plane)
+            r = max(feature.diameter, feature.counterbore_diameter or 0, feature.countersink_diameter or 0) / 2
+            length = feature.length() or feature.material_length or 0
+            h0, h1 = sorted((feature.offset, feature.floor_height(length)))
+            boxes = []
+            for p in feature.positions:
+                sx, sy = (v / f for v in p.to_sketch_m(feature.unit, feature.outline_wh))
+                boxes.append(_frame_box(frame, sx - r, sx + r, sy - r, sy + r, h0, h1))
+            return union(boxes)
+        if isinstance(feature, Drill) and feature.operation == "cut":
+            n = math.hypot(*feature.direction)
+            d = [c / n for c in feature.direction]
+            L = feature.depth if feature.depth is not None else feature.reach
+            r = max(feature.diameter, (feature.counterbore or (0, 0))[0]) / 2
+            a = feature.entry
+            b = [a[i] + d[i] * L for i in range(3)]
+            return tuple(min(a[i], b[i]) - r for i in range(3)), tuple(max(a[i], b[i]) + r for i in range(3))     # type: ignore[return-value]
+    except Exception:                                                     # noqa: BLE001 - unknown geometry: keep the written order
+        return None
+    return None
+
+
+def overlap(a: Box | None, b: Box | None, eps: float = 1e-6) -> bool:
+    """True when the two boxes share some volume (touching faces do not count)."""
+    return bool(a and b) and all(min(a[1][i], b[1][i]) - max(a[0][i], b[0][i]) > eps for i in range(3))
 
 
 def union(boxes: list[Box | None]) -> Box | None:

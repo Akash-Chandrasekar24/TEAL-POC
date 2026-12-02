@@ -130,6 +130,28 @@ def _say(item) -> str:
 
 
 # ------------------------------------------------------------------ offline preparation
+def cuts_after_their_bosses(out: list) -> list:
+    """A hole or drilling written BEFORE a boss that overlaps it would be refilled by that boss (a bore cut first, then a cross boss
+    added through it, left a sliver of the boss standing in the bore). Such a cut is moved to just after the last boss it overlaps,
+    unless an item in between is placed on it (`on: "<its id>.<face>"`). Pure re-ordering: nothing else changes."""
+    import json
+    from app.features.extents import cut_box, feature_box, overlap
+    order = list(out)
+    i = 0
+    while i < len(order):
+        box = cut_box(order[i].feature)
+        if box is not None:
+            later = [j for j in range(i + 1, len(order)) if overlap(box, feature_box(order[j].feature))]
+            if later:
+                k = max(later)
+                cid = order[i].item.id
+                if not any(f'"{cid}.' in json.dumps(order[m].item.params) for m in range(i + 1, k + 1)):
+                    order.insert(k, order.pop(i))                               # now just after its last overlapping boss
+                    continue                                                    # the item now at i was not looked at yet
+        i += 1
+    return order
+
+
 def prepare(bl: BuildList) -> list[Prepared]:
     """Every item -> its validated feature request, in order. Raises RequestProblem on the first item that cannot be built."""
     ctx = BuildContext(bl.unit)
@@ -153,11 +175,13 @@ def prepare(bl: BuildList) -> list[Prepared]:
             ctx.outline_wh, ctx.frame_shift, ctx.thickness = (w, h), shift, thickness
             ctx.turned = it.feature == "revolve_base"
             ctx.base_feature = feature
+            ctx.base_id = it.id
             if ctx.turned:
                 ctx.turned_profile, ctx.turned_axis = feature.profile, feature.axis
         ctx.height_varies |= it.feature == "side_profile_cut"
         ctx.anchors.update(anchors_of(it.id, feature))                         # the flat faces this item made: later items can say "on <id>.top"
         out.append(Prepared(it, params, feature, label))
+    out = cuts_after_their_bosses(out)
     if len(out) > 1 and out[1].item.feature == "side_profile_cut" and getattr(out[0].feature, "is_base", False):
         # the real shape straight away: the side outline grown and trimmed to the top outline, never a full-height block carved down
         from app.features.ext_features import ShapedBase

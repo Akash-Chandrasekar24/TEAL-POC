@@ -1,0 +1,268 @@
+# Drawing playbooks: how an engineer reads and builds each known drawing. Matched by the sha256 of the uploaded file's bytes; the
+# matching entry (and, on an assembly sheet, the matching part) is given to the build-list writer and the SolidWorks agent as reading
+# notes. The general rules every drawing follows live in app/agent/skills/cad_engineer.md (section 6b). Sizes here are what the drawing
+# prints; every reading was checked against the drawing. An entry is guidance, not an answer key: the agent still reads every view.
+
+note: >-
+  Every size in a playbook, including those marked ASSUMED or derived (read to scale), was checked by an engineer against the drawing. Use
+  them as given: mark the item derived (derived: true, with the reason in derived_from), NOT uncertain, and do not ask about them in
+  needs_human. Ask only about what the playbook does not cover.
+
+drawings:
+  - id: image_2
+    title: pipe manifold
+    files: [77298d6a475ca387942012689822ded6940f256d3240baf57de08e8d2e38d1c6]
+    what: >-
+      One hollow part: a straight pipe with a round inlet flange, a small port with a diamond flange, a 90 degree bend up to a square
+      flange, and a side outlet. Views: top (top left), right (round flange face-on), section (bottom left), isometric (no sizes).
+      Millimetres; the 1:20 scale is not used, every size is read as printed. Sizes not printed were read to scale (4.06 px per mm on
+      the 1347 px sheet, checked against 23.75, 51.25, 47.5, 57.5, 50, 5 and 3.75) and are marked ASSUMED.
+    frame: x along the main pipe from the inlet flange's outer face, y across, z up; the main pipe axis at y = 0, z = 0.
+    sizes:
+      "Ø57.50": round inlet flange outside diameter (printed in two views; one flange)
+      "47.50": bolt circle of the round flange (between opposite hole centres); holes at 0, 90, 180 and 270 degrees
+      "Ø5.00": bolt holes - 4 in the round flange, 2 in the diamond flange, 4 in the square flange
+      "R5.00": diamond flange lobe round each of its two holes
+      "R12.50": diamond flange body round the port axis
+      "23.75": inlet flange outer face to the port axis
+      "51.25": port axis to the square flange axis (chained - the square flange axis is at x = 75)
+      "50.00": square flange width (50 x 50)
+      "Ø20.00 (top, section top)": bore of the square flange and the vertical pipe
+      "Ø20.00 (section left)": main pipe bore
+      "Ø15.00 (section top)": port bore
+      "Ø15.00, Ø20.00 (section right)": side outlet bore and outside diameter
+      "5.00": square flange thickness
+      "3.75": diamond flange thickness
+      "28.75": main pipe axis to the TOP of the diamond flange
+      "R18.75": bend radius on the pipe's centre line (the leader goes to the dashed centre line)
+    derived:
+      - "ASSUMED (read to scale): main, bend and vertical pipe wall 2.5 - outside Ø25 over the Ø20 bore"
+      - "ASSUMED (read to scale): port tube and side outlet wall 2.5 - Ø20 outside over the Ø15 bore"
+      - "ASSUMED (read to scale): round flange thickness 3.75 (x 0 to 3.75)"
+      - "ASSUMED (read to scale): diamond flange holes 17.5 each side of the port axis, across the pipe (y = +/-17.5, 35 apart); the R5 lobes are centred on them"
+      - "ASSUMED (read to scale): square flange holes at +/-20 from its centre in both directions (40 x 40, 5 from each edge)"
+      - "ASSUMED (read to scale): square flange corners R5, concentric with its holes"
+      - "ASSUMED (read to scale): square flange underside at z = 45, top at z = 50"
+      - "ASSUMED (read to scale): side outlet axis at z = 32.5; the outlet ends at x = 122.5 (47.5 beyond the vertical pipe axis)"
+      - "derived: bend from x = 56.25 on the main pipe (75 - 18.75) to z = 18.75 on the vertical pipe; vertical straight run z 18.75 to 45"
+      - "derived: port tube from the main pipe up to the diamond flange underside at z = 25 (28.75 - 3.75)"
+    build_order:
+      - round flange Ø57.5 x 3.75 with its Ø20 bore, and its 4 holes on the 47.5 circle
+      - main pipe tube Ø25 / Ø20 along the axis from the flange to the bend start (56.25 from the inlet face)
+      - 90 degree bend, centre-line radius R18.75 (revolve_on_face), then the vertical tube to the square flange underside (45 above the main axis)
+      - square flange 50 x 50 x 5, R5 corners, on the vertical tube's end
+      - port tube - drill with operation boss, Ø20, starting inside the main pipe wall and growing up to the diamond flange underside (25 above the main axis), at 23.75 from the inlet face
+      - diamond flange - drill with operation boss, 3.75 long, outline a tangent_chain of FOUR circles - R5 lobe at u = 17.5, R12.5 body at 0, R5 lobe at u = -17.5, R12.5 body at 0 again - all ccw (u runs across the pipe)
+      - side outlet - drill with operation boss, Ø20, from the vertical pipe axis (75 from the inlet face) to 122.5, 32.5 above the main axis
+      - bores after the bosses - port Ø15 from the diamond flange top down to the main axis; outlet Ø15 from its end back to the vertical axis; main bore Ø20 again from the inlet face to the bend start; square flange and vertical bore Ø20 from the flange top down to the bend end (31.25)
+      - bolt holes last, each through its own flange only - 2 in the diamond lobes (3.75 deep), 4 at +/-20 in the square flange
+    traps:
+      - Ø57.5 appears in two views - it is one flange.
+      - 47.5 is a hole circle, not a flange size.
+      - 51.25 is measured from the port, not the flange - the square flange axis is at 75.
+      - R18.75 is on the centre line; the inside of the bend is R6.25 and the outside R31.25 for the Ø25 pipe.
+      - 3.75 is the diamond flange thickness and 28.75 is the height of its top - neither belongs to the side outlet.
+      - The port and outlet bores stop at the bore they open into; they never cross it or cut its far wall.
+      - A bolt hole cuts its own flange only.
+      - The port, diamond flange and outlet ARE buildable - drill with operation boss grows a solid along any axis, on a curved pipe. Never list them as unsupported.
+      - The square flange bore is NOT 'through' - a through cut runs on down the vertical bore and cuts the bend wall; give it its own length.
+      - A boss that starts inside a pipe fills part of that pipe's bore - drill that bore again after the bosses.
+      - Every bore re-drilled after the bosses (main, vertical / square flange, port, outlet) is `drill`, never `hole` - most of its path is already hollow, which a hole's check counts as a failure.
+      - The diamond flange is symmetric - its tangent_chain lists the R12.5 body TWICE (lobe, body, lobe, body); with 3 circles one side of the body comes out as a flat line.
+    checks: [one body, every bore open end to end, square flange axis 75 from the inlet face, port axis at 23.75, diamond flange top at 28.75, round flange holes on a 47.5 circle]
+
+  - id: image_5
+    title: cast pipe elbow
+    files: [b8cfefbc3441de0e9ec7b4a310216dcae3f1cbd98bcb93ffaa853f67a41c8e9a]
+    what: >-
+      A 90 degree hollow elbow, Ø290 outside, Ø210 bore (wall 40), a 360 x 360 x 50 square flange at each end with 4 spot-faced bolt
+      holes each. Views: Section A-A, a plan view of one flange, a side view of the other, Detail B at 1:4. No projection symbol; the
+      part is symmetric, first angle is declared.
+    frame: the upper flange's outer (bolting) face at z = 0, the pipe axis vertical through it; the bend turns toward +x.
+    sizes:
+      "Ø290 / Ø210": pipe outside / bore
+      "360, 360, 4-R20": each flange 360 x 360 with R20 corners
+      "(360)": reference only - the same flange width
+      "50": flange thickness
+      "150 (vertical)": upper flange outer face to the bend start, on the axis - a 100 straight leg after the 50 flange
+      "150 (horizontal)": bend end to the side flange outer face - again a 100 straight leg
+      "R260": bend radius on the centre line (blurred text reads R2?0; confirmed to scale - 259.8)
+      "260, 260": bolt hole pitch, a 260 x 260 square
+      "8-Ø60, 10": spot faces Ø60 x 10 deep, 4 per flange, on the OUTER face
+      "Ø30": bolt hole through the flange
+    build_order:
+      - upper flange 360 x 360 x 50, R20 corners
+      - its Ø210 bore and 4 spot-faced Ø30 holes on the 260 square, from the outer face
+      - straight tube Ø290 / Ø210, 100 long
+      - 90 degree bend about an axis 260 from the pipe axis
+      - second straight tube, 100 long, on the bend's end
+      - side flange 360 x 360 x 50 on that tube's end
+      - its Ø210 bore and 4 spot-faced holes, each only 50 deep (the flange) and open into air, so they never cut the bend
+    traps:
+      - The outside diameter is Ø290, not Ø260 (260 is the bolt pitch and the bend radius).
+      - The second leg is 150 from the bend end to the face, minus the 50 flange - not 180.
+      - R260 is on the centre line - inside of the bend R115, outside R405.
+      - The spot faces are on the outer faces of the flanges (Detail B).
+      - A through hole or bore in the side flange runs on into the bend wall - give it the flange's 50 depth.
+      - R20 corners and spot faces are printed and must be built.
+    checks: [one body, bore open end to end, wall 40 everywhere, 8 spot faces Ø60 x 10]
+
+  - id: image_9
+    title: bracket
+    files: [4ce807a3581742733aacb5814a3d4e5c84672f3730ae675f9fd9b03f93098c3b]
+    what: >-
+      A 14 thick plate with two lugs, a hub cylinder Ø70 rising to 119 with a Ø36 bore, two raised pads, a horizontal Ø48 cross boss
+      at height 89, a rounded lug block with a cross hole, and a sloped rib. First angle - the side view is left of the front view,
+      the plan view below.
+    frame: x from the left end of the lug block (0 to 193), y from the hub axis (lugs at ±65), z up from the underside.
+    sizes:
+      "193": overall length - the cross boss ends at x = 193
+      "128": hub, lug and bore centres at x = 128
+      "56, 75": lug block 56 long, 75 wide; its top arc R28 = 56/2
+      "130": lug centres 130 apart (y = ±65)
+      "R24, R9, R18 (pads)": lug ends; lug holes Ø18; pads Ø36 round them
+      "R45, R35, R18 (bore)": hub arc in the plate outline; hub cylinder Ø70; bore Ø36
+      "119": top of the hub cylinder (105 above the plate)
+      "19": top of the pads, NOT the plate (pads 5 high)
+      "89, Ø48, R12.5": cross boss axis height, its diameter, its Ø25 hole into the bore
+      "R14": lug block cross hole Ø28
+      "12": rib thickness
+    derived: [plate thickness 14 (read to scale), lug arc centre height 36 (read to scale), rib slope about 37 degrees (tangent to R28 from the cylinder top edge)]
+    build_order:
+      - plate outline (block, tangent lines to the R24 lugs, the R45 hub arc), 14 thick
+      - hub cylinder Ø70 to 119; pads Ø36 to 19
+      - lug block top (R28) and the rib, drawn in the side view and added as side-view solids 75 and 12 wide
+      - cross boss Ø48 at z = 89 from the hub axis to x = 193
+      - holes after the bosses they cross - bore Ø36 through 119, cross hole Ø25 from x = 193 to the bore, lug holes Ø18 through the pads, block hole Ø28 across 75
+    traps:
+      - 19 is the pad top; the plate is 14.
+      - The cross boss must be an item of the list - when the SolidWorks agent added it on its own it guessed 95 instead of 89.
+      - A hole written before the boss it crosses leaves material inside the bore.
+      - The rib as a rectangle plus a cut fails the volume check; build it as a side-view solid.
+    ask_if_unreadable: [the rib's position across the part is not dimensioned - centre it and mark it ASSUMED]
+    checks: [one body, bore Ø36 clear from 0 to 119, cross boss axis at 89 and its hole reaches the bore, overall 193 x 178 x 119]
+
+  - id: image_12
+    title: 4-cylinder engine (assembly sheet)
+    files: [14d346e20cdfb00b3f845744c1a9ad4aba1ab61fbee84e58764f99184bf95e35]
+    what: >-
+      Each part is built on its own, then assembled - 4 pistons, 1 crankshaft, 4 connecting rods with their caps. First angle (the
+      title-block symbol).
+    parts:
+      # matched by words in the part's name, first match wins (cap before rod)
+      - match: [cap]
+        what: the connecting rod's cap - the lower half of the big end
+        traps:
+          - Its bolt holes are 9 from its ends and 76 apart, the same as the rod's.
+          - A side cut to a depth removes the OUTER band from each face, never the middle.
+      - match: [piston]
+        what: one hollow revolve with three equal ring grooves and a pin cross hole
+        sizes:
+          "Ø85 / Ø79 / Ø76": outside / groove root / inside bore
+          "90": skirt bottom to the crown EDGE (not the dome top)
+          "5": dome rise - the top is at 95
+          "11.6, 4.3, 7.3": crown edge to groove 1 bottom; groove width; land
+          "85": skirt bottom to the FLAT crown underside
+          "Ø33.8, 27": pin hole and its height
+        build_order:
+          - one hollow revolve - up the outside, across the crown, down the Ø76 bore - with grooves at 78.4-82.7, 66.8-71.1 and 55.2-59.5
+          - the pin cross hole at 27
+        traps:
+          - 90 is not the overall height.
+          - The crown underside is flat.
+          - Lands are 7.3, drawn equal; grooves 4.3.
+          - The pin bosses inside the skirt (R40, R10, 12, 38, 50) are not fully dimensioned - list them as unsupported.
+        checks: [95 tall, pin hole at 27]
+      - match: [crank]
+        what: a stack of plates along the axis, NOT a revolve - web, journal, pin, web, ..., then flange, holes, chamfer, fillets
+        sizes:
+          "R80, R36, 33°, 44": web outline (lines tangent to R36, sharp corners at R80) and throw
+          "15": web and flange thickness
+          "Ø72 x 38": FIVE main journals
+          "Ø54 x 46": four crankpins, phase low, high, high, low
+          "Ø32 x 80": front shaft
+          "Ø144, Ø110, Ø10 - 8": flange, its bolt circle, 8 holes
+          "2X45°": chamfer on the Ø32 shaft end
+          "All R3": fillets on the concave shoulders (outer edges stay sharp)
+        traps:
+          - There are five journals; the fifth (between web 8 and the flange) was missed before.
+          - Ø110 is the bolt circle; Ø127 is printed nowhere.
+          - Overall length 80 + 38 + 4 x (15 + 46 + 15 + 38) + 15 = 589.
+        checks: [589 long, five journals, 8 holes on Ø110]
+      - match: [rod]
+        what: an 18 thick body with 38 thick ends, pockets both sides, R36 big-end housing, bolt lugs
+        frame: x from the left end, y from the split face, rod axis at x = 47; big-end centre (47, 0), eye centre (47, 201.2)
+        sizes:
+          "201.2": centre distance, eye to big end
+          "Ø45, Ø33.8": small-end eye and its bore
+          "R22.5, R40": BLENDS from the shank to the eye and to the housing (not the housing radius)
+          "20, 6°": shank width at its top, side taper (3 degrees each side)
+          "R36, R27": big-end housing outside, bearing bore
+          "18, 38": body thickness, end thickness ((38 - 18) / 2 = 10 bosses each side)
+          "90, R8, 4": pockets 90 long, R8 ends, 4 deep each side
+          "76, R9, Ø9, 30": bolt holes 76 apart, lug ends, bolt size, block height
+          "R3, R1": housing fillets, pocket-floor fillets
+        traps:
+          - R40 and R22.5 are blends, not the housing.
+          - The 4 is the pocket depth, not a chamfer.
+          - Bolt spacing is 76, the same on the cap.
+        checks: [eye-to-big-end 201.2, bolt holes 76 apart]
+
+  - id: image_8
+    title: rocker arm (Solidworks exercise 14)
+    files: [d96916ff7441e034232646e14fa0315017c730a604c72ec990af68a0436462f9]
+    what: >-
+      One part, a plate 15 thick in plan, thickened in three places - a curved closed LOOP (upper arm) 25 thick with a window through it,
+      the main HUB 45 thick, the small HUB 45 thick. Between them thin bands of the 15 plate - a right web 4 wide on R104, a left bar 4
+      wide, and two lower bands 3 wide (outer on R78, inner on R26) with an opening between them. Views - the plan view (left), SECTION
+      B-B (right, through the loop, the main hub and the small hub, seen from the right), a pictorial. Small low-resolution JPEG - read
+      every number against the section and the pictorial. Third angle.
+    frame: plan view, origin at the main hub centre, x right, y up; z through the 15 plate (the plate from z 0 to 15).
+    sizes:
+      "R34, R18": main hub Ø68 outside, Ø36 bore
+      "8, 38": keyway 8 wide in the main bore; 38 from the far side of the bore to the keyway bottom (bottom 20 from the axis), on the 45 degree line down-right
+      "45 (section, two)": main hub and small hub length (45 thick - 15 each side of the plate)
+      "1X45°": chamfer on both outer edges of the main hub
+      "R16, R8": small hub Ø32 outside, Ø16 bore
+      "97, 28": small hub centre 97 right of and 28 below the main hub centre
+      "R26 (two)": the inner lower band arc (centre P, tangent to both hubs) and the left bar arc
+      "R150": centre line of the curved loop, about the same centre P
+      "R25": the loop's end radius (loop 50 wide - outer R175, inner R125 about P)
+      "11": the loop's rim width - the window inside it is 14 at its ends (25 - 11), between R136 and R164 about P
+      "57°, 18°": the angular span and start of the loop's two end centres
+      "R104, 4": the right web - an arc R104 blending the loop into the hub, 4 wide (R108 on its inside)
+      "R10": blend where the right web meets the hub
+      "4 (left)": the left bar from the loop's lower end to the hub, 4 wide on R26 (R30 inside)
+      "R78, 3": the outer lower band, R78 outside, 3 wide (R75 inside); "3" is also the inner lower band width (R26 to R29)
+      "R8 (lower)": blend between the outer lower band and the small hub
+      "25": loop thickness (5 each side of the 15 plate)
+      "15": plate (web) thickness
+      "R2": fillet where the web meets the small hub - not built
+    derived:
+      - "derived: P = (59.218, -9.656) - the centre of the R26 arc tangent to the main hub (60 = 34 + 26 from it) and the small hub (42 = 16 + 26 from it); the R150 loop, its R175 / R125 sides, the window's R164 / R136 sides and the inner lower band all use P"
+      - "ASSUMED (read to scale): the loop end centres lie on R150 about P at 158.752 and 104.864 degrees (the vertex of the printed 18 / 57 degree rays is not printed; it measures 57 right of the hub on its centre line)"
+      - "derived: the outer lower band's R78 centre is (43.828, 3.886) - 44 from the hub, 62 from the small hub, the solution ABOVE the line between the hubs (the other one, about (35.0, -26.6), puts the band in the wrong place); its inside R75 uses the same centre"
+      - "derived: the right web's R104 centre is (124.746, 59.012); its inside R108 uses the same centre"
+      - "derived: the sharp corners of the openings (where two arcs simply cross; a tangent_chain passes them as a circle of radius 0 at the point) - upper opening K1 (30.66, 112.038), K2 (-59.957, 28.057), K3 (-32.476, 10.064); lower opening K4 (81.019, -28.779), K5 (30.66, -14.697), K6 (-27.073, -20.568)"
+    build_order:
+      - F1 the whole outline at the plate thickness 15 - one tangent_chain about the hub (origin) - A (P, R175, ccw), loop end C1 (R25 at 150 / 158.752 deg from A), blend R26 cw, hub R34 ccw, blend R78 ccw, small hub R16 ccw at (97, -28), inner band U26 (P, R26, cw), hub R34 ccw, blend R104 cw, loop end C2 (R25 at 150 / 104.864 deg from A)
+      - F2 the upper opening - profile_cut through, tangent_chain frame centre, in this order - H (0, 0) R34 cw; blend R10 ccw; Q (124.746, 59.012) R108 cw; K1 (30.66, 112.038) R0 ccw; P (59.218, -9.656) R125 ccw; K2 (-59.957, 28.057) R0 ccw; X (-59.969, -1.943) R30 cw; K3 (-32.476, 10.064) R0 ccw
+      - F3 the lower opening - profile_cut through, tangent_chain frame centre, in this order - Z (43.828, 3.886) R75 ccw; blend R8 ccw; S (97, -28) R16 cw; K4 (81.019, -28.779) R0 ccw; P (59.218, -9.656) R29 cw; K5 (30.66, -14.697) R0 ccw; H (0, 0) R34 cw; K6 (-27.073, -20.568) R0 ccw
+      - F4 / F5 the loop raised 5 on the front and 5 on the back (25 thick) - the loop outline (R175 / R125 about P, R25 ends)
+      - F6 the loop window through its 25 - R164 / R136 about P, R14 ends (rim 11)
+      - F7 / F8 the main hub Ø68 raised 15 on each face (45 long)
+      - F9 / F10 the small hub Ø32 raised 15 on each face, at (97, -28)
+      - F11 the Ø36 bore with its 8 wide keyway (bottom 20 from the axis, down-right at 45 degrees), through 45
+      - F12 the Ø16 bore through the small hub's 45
+      - F13 / F14 the 1 x 45 degree chamfer on the main hub's two outer edges
+    traps:
+      - The plate is 15 thick everywhere except the loop (25) and the two hubs (45); thicken them EQUALLY on both faces, never on one side.
+      - The loop is HOLLOW - a rim 11 wide all round its window; never a solid curved bar.
+      - The loop, its window and the inner lower band all share one centre P (the R26 arc touching both hubs) - never the hub centre.
+      - The bands are thin - the right web and left bar 4 wide, the lower bands 3 wide - with real openings between them; never one solid plate.
+      - 38 is measured across the bore to the keyway bottom - the keyway bottom is 20 from the axis, not 38.
+      - The bore and its keyway are ONE profile_cut outline (bore arc, keyway sides, keyway bottom) - never a hole and then a separate keyway cut (that cut overlaps the bore and fails its volume check).
+      - The hubs are circle_boss on the front and back faces of the plate, 15 high, at (0, 0) and (97, -28).
+      - The openings have SHARP corners where two arcs cross - pass them as radius-0 circles at the corner points given above; a blend there has no room and is refused.
+      - The R2 web-to-small-hub fillet and the unprinted fillets of the openings' corners are not built - list them as unsupported; nothing else is.
+    checks: [one body, main hub Ø68 x 45 with a Ø36 bore and keyway, small hub Ø32 x 45 with a Ø16 bore at (97, -28), loop 25 thick with an open window, plate 15, overall about 219 x 234 x 45]

@@ -87,3 +87,7 @@ STD_PART_TEMPLATE = Path(r"C:\ProgramData\SolidWorks\SOLIDWORKS 2026\templates\P
 _DEFAULT_MM_TEMPLATE = PROJECT_ROOT / "templates" / "Part_MMDS.PRTDOT"
 SW_TEMPLATE_MM = os.getenv("SW_TEMPLATE_MM", "").strip() or (str(_DEFAULT_MM_TEMPLATE) if _DEFAULT_MM_TEMPLATE.is_file() else "")
 SW_TEMPLATE_INCH = os.getenv("SW_TEMPLATE_INCH", "").strip() or str(STD_PART_TEMPLATE)
+
+# --- Verification agent: every built part is measured and compared with the drawing; differences are corrected and the part rebuilt
+VERIFY_MODEL = os.getenv("VERIFY_MODEL", "1").strip() != "0"
+VERIFY_ROUNDS = int(os.getenv("VERIFY_ROUNDS", "2"))                  # correction rounds after the first verification

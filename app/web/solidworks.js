@@ -53,10 +53,15 @@ function flowBox(r, data, reload, status) {
     const row = el("li", { class: `flow-item ${ok ? "ok" : bad ? "bad" : "busy"}` }, el("b", { text: it.name }), el("span", { text: FLOW_ITEM[ph] || ph }));
     const why = it.job?.detail || it.detail;
     if (bad && why) row.append(el("small", { text: why.slice(0, 220) }));
+    if (ok && it.verification) row.append(verificationBox(it.verification));   // the built model checked against the drawing
     if (it.job && ok) row.append(el("button", { type: "button", class: "m-link", text: "Open", onclick: () => { r.workflowJob = it.job; window.dispatchEvent(new CustomEvent("studio:job", { detail: { job: it.job } })); show(r); pollJob(r); } }));
     if (it.job_id && ph !== "building") row.append(el("button", { type: "button", class: "m-link", text: r.liveOpen === it.job_id ? "Hide the build log" : "Show the build log",
       onclick: () => { r.liveOpen = r.liveOpen === it.job_id ? null : it.job_id; reload(); } }));
     if (it.job_id && (ph === "building" || r.liveOpen === it.job_id)) row.append(livePanel(r, it.job_id, ph === "building"));   // what SolidWorks is doing now
+    if (ok) {                                                                  // machining: tools and G-code, the studio's step 4
+      row.append(el("button", { type: "button", class: "btn secondary small cam-open", text: "Machining: tools and G-code →",
+        onclick: () => { window.camStepSelect = it.part_id; window.studioNavigate?.(4); window.camStepOpen?.(document.querySelector(".machining-slot")); } }));
+    }
     return row;
   });
   const nextPart = running && items.find((it) => ["to_prepare", "preparing", "listed", "queued"].includes(phaseOf(it)) && items.some((o) => phaseOf(o) === "building"));
@@ -79,6 +84,16 @@ function flowBox(r, data, reload, status) {
   return el("div", { class: `batch-box flow${running ? " running" : ""}` }, head, warn, el("div", { class: "part-actions" }, start),
     rows.length ? el("ol", { class: "batch-list" }, rows) : null,
     nextPart ? el("p", { class: "hint", text: `Next part: ${nextPart.name}` }) : null, asmLine);
+}
+
+// The verification agent's result for a built part: printed dimensions checked on the model, shape differences, rounds of correction.
+function verificationBox(v) {
+  const problems = [...(v.wrong || []).map((d) => `${d.text}: drawing ${d.expected}, model ${d.measured ?? "missing"} (${d.feature || ""})`),
+    ...(v.differences || []).filter((d) => d.severity === "major").map((d) => `${d.feature}: ${d.fix || d.drawing || ""}`)];
+  const head = el("span", { class: `verify-chip ${v.ok ? "ok" : "bad"}`, text: `${v.ok ? "✓ Verified" : "⚠ Check"}: ${v.summary}` +
+    (v.rounds > 1 ? ` (after ${v.rounds - 1} correction${v.rounds > 2 ? "s" : ""})` : "") });
+  return problems.length ? el("details", { class: "verify-box" }, el("summary", {}, head), el("ul", {}, problems.slice(0, 12).map((p) => el("li", { text: p }))))
+    : el("div", { class: "verify-box" }, head);
 }
 
 // ---------------------------------------------------------------- the live build: the drawing, the part as built so far, the steps, the log

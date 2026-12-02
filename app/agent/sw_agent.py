@@ -102,6 +102,7 @@ class SolidWorksAgent:
         self.total_turns = total_turns          # one budget for the whole part (stress test: 71 model calls, 22 minutes on one part with many failing steps)
         self.log = AgentLog()
         self.corrections: list[str] = []        # the designer's chat messages from the compare page (corrections.json)
+        self.playbook = ""                      # a known drawing's reading notes (playbook.txt, from app/agent/playbooks)
 
     async def _ask(self, system: str, context: dict, image: bytes | None) -> dict:
         parts: list = []
@@ -113,7 +114,7 @@ class SolidWorksAgent:
                      + "\n" + json.dumps(context, ensure_ascii=False, default=str))
         self.log.turns += 1
         from app.agent.prompts import skill_text                              # the CAD engineer skill comes first, every call
-        reply = await asyncio.to_thread(self.llm.generate_json, skill_text() + "\n\n" + system + "\n\n## Feature menu\n" + self.menu, parts)
+        reply = await asyncio.to_thread(self.llm.generate_json, skill_text() + self.playbook + "\n\n" + system + "\n\n## Feature menu\n" + self.menu, parts)
         return reply.data if isinstance(reply.data, dict) else {}
 
     async def _loop(self, phase: str, item: str, system: str, context: dict, run: Run, turns: int, stop: set[str],
@@ -171,4 +172,6 @@ def agent_for(job_dir: Path) -> SolidWorksAgent | None:
                             fix_turns=int(os.getenv("SW_AGENT_FIX_TURNS", "5")), review_turns=int(os.getenv("SW_AGENT_REVIEW_TURNS", "6")) + extra,
                             total_turns=int(os.getenv("SW_AGENT_TOTAL_TURNS", "16")) + extra)
     agent.corrections = corrections
+    book = Path(job_dir) / "playbook.txt"
+    agent.playbook = book.read_text(encoding="utf-8") if book.is_file() else ""
     return agent

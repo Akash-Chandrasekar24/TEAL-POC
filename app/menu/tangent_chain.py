@@ -22,6 +22,7 @@ from app.features.base import FeatureRequestError
 from app.features.outline_helpers import check_simple_polygon
 
 TOL = 1e-7                  # lengths (drawing unit): shorter than this a line is a touch and an arc is a point
+TOUCH = 0.01                # a corner point written to 3 decimals lies up to this far inside the circle it sits on: still a touch
 ANGLE_TOL = 1e-9
 SAMPLE_STEP = math.radians(3)
 
@@ -60,7 +61,10 @@ class ChainCircle(_Strict):
 
 class TangentChain(_Strict):
     shape: Literal["tangent_chain"]
-    circles: list[ChainCircle] = Field(min_length=2, description="the circles in order along the outline, walked counter-clockwise; the last connects back to the first")
+    circles: list[ChainCircle] = Field(min_length=2, description="the circles in order along the outline, walked counter-clockwise; the last connects back to the first. "
+                                                          "The outline wraps EVERY circle it passes: a circle the outline touches on two sides is listed "
+                                                          "twice. A two-lobe (diamond / oval) flange is lobe, body, lobe, body (4 circles); lobe, body, lobe "
+                                                          "leaves the far side of the body a straight line")
     frame: Literal["base_lower_left", "centre"] = Field("base_lower_left", description="the origin of the centres: the base outline's lower-left corner, or its centre")
 
     @model_validator(mode="after")
@@ -134,7 +138,7 @@ def _join(ci: Point, ri: float, si: int, cj: Point, rj: float, sj: int, names: s
         raise FeatureRequestError(f"{names}: the two circles have the same centre: there is no tangent line between them")
     k = sj * rj - si * ri                                       # n . (cj - ci) for the left normal n of the travel direction
     ratio = k / d
-    if abs(ratio) > 1 + 1e-9:
+    if abs(k) - d > TOUCH:                                     # beyond reading precision: one circle really is inside the other
         raise FeatureRequestError(f"{names}: no tangent line exists (centres {d:.6g} apart, radii {ri:g} and {rj:g}): one circle is inside the other, "
                                   f"or the turns (ccw / cw) are wrong")
     ratio = max(-1.0, min(1.0, ratio))
@@ -155,6 +159,16 @@ def _join(ci: Point, ri: float, si: int, cj: Point, rj: float, sj: int, names: s
 
 
 def solve_chain(chain: TangentChain) -> list[dict]:
+    """The closed outline (lines and arcs) the chain stands for, each segment starting EXACTLY where the one before ends (the solver's own
+    rounding and a corner point read to 3 decimals, under TOUCH, are joined; a real gap is left for the closed-outline check to refuse)."""
+    segs = _solve_chain(chain)
+    for a, b in zip(segs, segs[1:] + segs[:1]):
+        if 0 < math.hypot(a["x2"] - b["x1"], a["y2"] - b["y1"]) < TOUCH:
+            b["x1"], b["y1"] = a["x2"], a["y2"]
+    return segs
+
+
+def _solve_chain(chain: TangentChain) -> list[dict]:
     """The closed outline (lines and arcs) the chain stands for. Raises FeatureRequestError when it cannot be built exactly.
     Blend arcs: each has two possible centres; every combination is tried and the valid outline with the shortest blend arcs is kept."""
     circles = chain.circles

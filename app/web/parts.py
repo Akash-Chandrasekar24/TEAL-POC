@@ -178,11 +178,23 @@ _STATUS: list = [0.0, None]          # (time, result): the page polls every 2.5 
 
 
 def solidworks_status() -> dict:
-    """solidworks_status_now(), reused for 10 s (a status that goes stale for a few seconds only delays the button)."""
+    """solidworks_status_now(), reused briefly (10 s when ready, 1.5 s when not ready so 'Check again' re-probes promptly)."""
     import time
-    if _STATUS[1] is None or time.monotonic() - _STATUS[0] > 10:
+    ttl = 10.0 if (_STATUS[1] and _STATUS[1].get("ready")) else 1.5
+    if _STATUS[1] is None or time.monotonic() - _STATUS[0] > ttl:
         _STATUS[:] = [time.monotonic(), solidworks_status_now()]
     return dict(_STATUS[1])
+
+
+def _bridge_attached() -> bool:
+    """True if our C# execution bridge on localhost:5000 is already running and attached to SolidWorks."""
+    import urllib.error
+    import urllib.request
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:5000/health", timeout=0.35) as resp:
+            return bool(json.loads(resp.read().decode("utf-8")).get("comAttached"))
+    except (OSError, ValueError, urllib.error.URLError):
+        return False
 
 
 def solidworks_status_now() -> dict:
@@ -218,7 +230,22 @@ def solidworks_status_now() -> dict:
             finally:
                 pythoncom.CoUninitialize()
         except Exception as ex:                                             # noqa: BLE001 - any COM failure means "not attachable"
-            out["detail"] = f"SolidWorks is running but cannot be connected to ({type(ex).__name__})."
+            if _bridge_attached():
+                out.update(attachable=True, bridge=True)
+            else:
+                hr = getattr(ex, "hresult", None)
+                if hr is None and getattr(ex, "args", None) and isinstance(ex.args[0], int):
+                    hr = ex.args[0]
+                if hr == -2147221021:                                       # MK_E_UNAVAILABLE: isolated desktop / elevation / still starting
+                    out["detail"] = (
+                        "SolidWorks is running, but COM could not attach (-2147221021). "
+                        "Ensure SolidWorks finished loading (past splash/dialogs) and start this web server from a normal terminal "
+                        "in the same Windows desktop & privilege level as SolidWorks."
+                    )
+                elif hr == -2147418111:                                     # RPC_E_CALL_REJECTED
+                    out["detail"] = "SolidWorks is busy or has a modal dialog open (-2147418111). Dismiss any dialog in SolidWorks and check again."
+                else:
+                    out["detail"] = f"SolidWorks is running but cannot be connected to ({type(ex).__name__}: {str(ex)[:160]})."
     out["ready"] = out["installed"] and out["running"] and out["attachable"]
     if not out["detail"]:
         out["detail"] = ("Ready to build." if out["ready"] else

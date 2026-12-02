@@ -119,6 +119,16 @@ def run(rid: str, files: list[dict], llm_name: str | None, read: bool, *, workfl
         started = time.monotonic()
         cache = default_cache()
         pages = load_pages(paths, cache=cache, tenant=config.TENANT)            # PDF pages at 300 DPI; pictures as they are
+        from .pins import file_shas, pinned_for
+        pinned = pinned_for(file_shas(paths)) if read else None
+        if pinned:                                                              # a verified drawing: its finished result opens at once
+            tr.event("run", "pinned result", result_id=pinned)
+            result = result_with_design(pinned)
+            if on_progress:
+                on_progress({"event": "started", "id": pinned, "total": len(result["pages"])})
+                for page in result["pages"]:
+                    on_progress({"event": "page", "id": pinned, "page": page, "total": len(result["pages"])})
+            return {**result, "pinned": True}
         if on_progress:
             on_progress({"event":"started", "id":rid, "total":len(pages)})
         llm = None
@@ -945,6 +955,57 @@ def _reuse_twin(rid: str, twin: str) -> dict:
     return batch
 
 
+def _step_and_meta(job_id: str):
+    """The job's exported STEP (bytes) and the SolidWorks record written beside it (bbox_mm, volume_mm3); (None, None) before the export."""
+    try:
+        path = WORKFLOW.artifact(job_id, "STEP")
+        step = path.read_bytes()
+    except (ValueError, OSError, KeyError):
+        return None, None
+    try:
+        return step, json.loads(path.with_suffix(".meta.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return step, None                                                       # an export made before the record existed
+
+
+def cam_action(body: dict, llm_name=None) -> dict:
+    """The Machining panel's actions. Generating runs the AI planner and the geometry engine (tens of seconds); everything else is quick."""
+    from app.cam import db as cam_db, gcode as cam_gcode, service as cam
+    action = body.get("action")
+    rid, part = str(body.get("result_id", "")), str(body.get("part_id", ""))
+    if action == "generate":                                                  # runs in the background: the panel follows its progress
+        from app.cam import agents as cam_agents
+        return {"job": cam_agents.start(rid, part, machine_id=body.get("machine_id") or None, material_id=body.get("material_id") or None,
+                                        use_ai=body.get("use_ai", True) is not False, llm_name=llm_name, choice=body.get("choice"))}
+    if action == "save":
+        return cam.save_edit(rid, part, body.get("code"), int(body.get("base_version") or 0), str(body.get("note", ""))[:300])
+    if action == "check":                                                      # the code as typed, not saved yet
+        p = cam_db.program(rid, part)
+        m = cam_db.machine(str(body.get("machine_id") or (p or {}).get("machine_id") or ""))
+        code = body.get("code")
+        if not isinstance(code, str) or len(code) > 2_000_000:
+            raise ValueError("Send the program text (up to 2 MB)")
+        return {"check": cam_gcode.read(code, m, (p or {}).get("plan"))}
+    if action == "fusion_push":                                                # send the part to the running Fusion (its add-in watches the inbox)
+        from app.cam import fusion as cam_fusion
+        prog = cam_db.program(rid, part, int(body.get("version") or 0))
+        if not prog:
+            raise ValueError("No such program version")
+        step, meta = _step_and_meta(prog["job_id"])
+        return {"fusion_job": cam_fusion.push(prog, step, meta)}
+    if action == "approve":
+        return cam.approve(rid, part, int(body.get("version") or 0), str(body.get("who", "")))
+    if action == "machine_save":
+        return {"machine": cam_db.save_machine(body.get("machine"), body.get("id") or None), "machines": cam_db.machines()}
+    if action == "machine_delete":
+        return {**cam_db.delete_machine(str(body.get("id", ""))), "machines": cam_db.machines()}
+    if action == "tool_save":
+        return {"tool": cam_db.save_tool(body.get("tool"), body.get("id") or None), "tools": cam_db.tools()}
+    if action == "tool_delete":
+        return {**cam_db.delete_tool(str(body.get("id", ""))), "tools": cam_db.tools()}
+    raise ValueError("Unknown machining action")
+
+
 def build_in_solidworks(rid, llm_name=None, again=False):
     """THE button: one uninterrupted flow for the whole drawing. The designer settled the doubts on the Review page and pressed it, which is
     the approval: build lists for every part (AI) -> the AI decides any remaining doubt -> every part is built in SolidWorks (one already
@@ -1114,12 +1175,12 @@ def _correct_part(rid: str, part_id: str, message: str, llm_name=None) -> str:
         return f"{item['name']}: correction failed: {type(ex).__name__}: {ex}"[:400]
 
 
-def _rebuild_part(rid: str, part_id: str, message: str, llm_name=None, why: str = "") -> str:
+def _rebuild_part(rid: str, part_id: str, message: str, llm_name=None, why: str = "", question: str | None = None) -> str:
     """The build list is corrected by the AI (the earlier list is its base, the correction is the designer-style answer), then the part is
     built again as a new job; the batch item then points at the new build."""
     answer = message + (f"\nThe SolidWorks agent could not do it by adding features: {why}" if why else "")
-    art = create_part_list(rid, part_id, llm_name, answers=[{"question": "The assembly check found that the built part does not fit the parts "
-                                                             "it is assembled with. Correct the build list so it does; keep every other item",
+    art = create_part_list(rid, part_id, llm_name, answers=[{"question": question or ("The assembly check found that the built part does not fit "
+                                                             "the parts it is assembled with. Correct the build list so it does; keep every other item"),
                                                              "answer": answer[:3000]}])
     name = art.get("part", {}).get("name", part_id)
     if art["check"]["status"] != "ready" and _only_doubts(art):                 # as the one-button flow: the AI decides its own questions
@@ -1313,8 +1374,96 @@ def _build_each(rid):
         except Exception as ex:                                                  # noqa: BLE001
             item.update(status="build_failed", detail=f"{type(ex).__name__}: {ex}")
         _save_batch(rid, batch)
+        if item["status"] in _BUILT and config.VERIFY_MODEL:
+            _verify_and_correct(rid, item["part_id"], batch.get("llm"))
+            batch = load_batch(rid)
     batch["phase"] = "done"
     _save_batch(rid, batch)
+
+
+def _repair_by_code(rid: str, part_id: str, item: dict, rep: dict) -> bool:
+    """The verifier's measured errors fixed directly in the build list (app.verify.repair) and the part built again. True when something
+    was repaired and built; the errors the code could not place are left in rep["left_for_ai"] (marked when no list item makes them)."""
+    from app.verify.repair import repair
+    from app.web.parts import load_part_list, save_part_list
+    if not rep.get("wrong") or not item.get("list_id"):
+        return False
+    art = load_part_list(PART_LISTS, rid, item["list_id"])
+    if not art:
+        return False
+    new, applied, left = repair(art["draft"], rep["wrong"], rep.get("sheet") or {})
+    rep["left_for_ai"] = left
+    if not applied:
+        return False
+    fixed = save_part_list(PART_LISTS, rid, _part(result_with_design(rid), part_id), new, "repair")
+    if fixed["check"]["status"] != "ready":
+        return False
+    print(f"repaired {rid}/{part_id} by code: {applied}")
+    from app.agent.review import close_saved_app_documents
+    close_saved_app_documents()
+    job = WORKFLOW.create(rid, fixed["id"])
+    _hand_drawing_to_agent(rid, part_id, job["id"])
+    job = _no_pause(WORKFLOW.action(job["id"], job["revision"], "build", accepted_gaps=[u["id"] for u in fixed["check"]["unsupported"]]))
+    with _BATCH_LOCK:
+        batch = load_batch(rid)
+        for it in batch["items"]:
+            if it["part_id"] == part_id and job["phase"] in _BUILT:
+                it.update(job_id=job["id"], list_id=fixed["id"], built_list=fixed["id"], status=job["phase"],
+                          detail="repaired from the built model's measurements: " + "; ".join(applied)[:300])
+        _save_batch(rid, batch)
+    return job["phase"] in _BUILT
+
+
+def _verify_and_correct(rid: str, part_id: str, llm_name=None) -> dict | None:
+    """The verification agent: the built model is measured and compared with the drawing (app.verify.model_check). Every wrong dimension
+    and shape difference goes back to the build-list writer, the part is built again, and verified again (config.VERIFY_ROUNDS times);
+    the best version (fewest problems) is kept and its verification is shown with the part."""
+    from app.verify import model_check as mc
+    best, previous = None, set()
+    try:
+        result = result_with_design(rid)
+        part = _part(result, part_id)
+        for round_no in range(config.VERIFY_ROUNDS + 1):
+            item = next(i for i in load_batch(rid)["items"] if i["part_id"] == part_id)
+            job = item["job_id"]
+            if _job_phase(job) not in _BUILT:
+                break
+            drawing = WORKFLOW.folder(job) / "drawing.png"
+            from app.agent.playbook import for_result
+            rep = mc.verify(WORKFLOW.artifact(job, "mesh"), drawing.read_bytes() if drawing.is_file() else None, result, part, llm_name,
+                            notes=for_result(rid, part.get("name") or part_id))
+            entry = {"job_id": job, "list_id": item.get("list_id"), "round": round_no, "summary": mc.summary(rep), "issues": rep["issues"],
+                     "ok": rep["ok"], "wrong": rep["wrong"][:20], "differences": ((rep.get("check") or {}).get("differences") or [])[:10],
+                     "checked": len((rep.get("check") or {}).get("dimensions") or [])}
+            if best is None or entry["issues"] < best["issues"]:
+                best = entry
+            with _BATCH_LOCK:
+                batch = load_batch(rid)
+                for it in batch["items"]:
+                    if it["part_id"] == part_id:
+                        it["verification"] = {**best, "rounds": round_no + 1}
+                _save_batch(rid, batch)
+            if rep["ok"] or round_no == config.VERIFY_ROUNDS:
+                break
+            still = {d.get("text") for d in rep["wrong"]} & previous
+            previous = {d.get("text") for d in rep["wrong"]}
+            if _repair_by_code(rid, part_id, item, rep):                        # exact fixes from the measurements: no AI in between
+                continue
+            rep["wrong"] = rep.get("left_for_ai", rep["wrong"])
+            _rebuild_part(rid, part_id, mc.feedback(rep, still), llm_name,
+                          question="The verification of the BUILT model against the drawing found these differences. Correct the build list so "
+                                   "the model matches the drawing exactly; keep every item that is right")
+    except Exception as ex:                                                      # noqa: BLE001 - verification never breaks a build
+        print(f"verification of {rid}/{part_id} stopped: {type(ex).__name__}: {ex}")
+    if best:                                                                     # the best version stays the part's build
+        with _BATCH_LOCK:
+            batch = load_batch(rid)
+            for it in batch["items"]:
+                if it["part_id"] == part_id and it.get("job_id") != best["job_id"] and _job_phase(best["job_id"]) in _BUILT:
+                    it.update(job_id=best["job_id"], list_id=best["list_id"], built_list=best["list_id"], status=_job_phase(best["job_id"]),
+                              detail="kept the version that matches the drawing best")
+            _save_batch(rid, batch)
+    return best
 
 
 def _add_round_faces(rid: str, built: list[dict]) -> None:
@@ -1595,6 +1744,10 @@ def _hand_drawing_to_agent(rid: str, part_id: str, job_id: str) -> None:
         folder = WORKFLOW.folder(job_id); folder.mkdir(parents=True, exist_ok=True)
         (folder / "drawing.png").write_bytes(png)
         write_json(folder / "drawing.json", {"general_tolerance": _general_tolerance(result)})   # the notes in SolidWorks judge by it
+        from app.agent.playbook import for_result
+        notes = for_result(rid, _part(result, part_id).get("name") or part_id)
+        if notes:
+            (folder / "playbook.txt").write_text(notes, encoding="utf-8")       # the SolidWorks agent reads it with its skill
     except Exception:                                                            # noqa: BLE001 - the build goes on without the agent
         pass
 
@@ -1699,6 +1852,8 @@ def create_part_list(rid: str, part_id: str, llm_name=None, client=None, answers
     from app.assembly.fits import fits_text
     from app.web.parts import detect_parts
     context += fits_text(load_fits(rid), part_id, {p["id"]: p["name"] for p in detect_parts(result)})
+    from app.agent.playbook import for_result
+    context += for_result(rid, part.get("name") or part_id)                    # a known drawing: the engineer's reading notes
     effort = config.CAD_REASONING_EFFORT
     if answers and previous and previous["draft"].get("items"):
         # An EDIT, not a new list: the earlier list + the designer's answers. Measured on a connecting rod: a full rewrite at high effort
@@ -1905,6 +2060,40 @@ class Handler(BaseHTTPRequestHandler):
             return self._static("gwc-logo.svg", "image/svg+xml")
         if re.fullmatch(r"/fonts/poppins-(400|500|600|700)\.woff2", path):
             return self._static(path[1:], "font/woff2")
+        if path == "/cam.js":
+            return self._static("cam.js", "text/javascript; charset=utf-8")
+        if path == "/machining.js":                                             # studio step 4: the 3D machining view
+            return self._static("machining.js", "text/javascript; charset=utf-8")
+        if path.startswith("/api/cam/"):                                        # machining: programs, library, downloads (app.cam)
+            from app.cam import db as cam_db, service as cam
+            q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+            try:
+                ver = int(q["version"]) if q.get("version", "").isdigit() else None
+                if path == "/api/cam/library":
+                    return self._json(200, {"machines": cam_db.machines(), "materials": cam_db.materials(), "tools": cam_db.tools()})
+                if path == "/api/cam/job":
+                    from app.cam import agents as cam_agents
+                    return self._json(200, cam_agents.status(q.get("id", "")))
+                if path == "/api/cam/program":
+                    return self._json(200, cam.open_program(q.get("result_id", ""), q.get("part_id", ""), ver))
+                if path == "/api/cam/fusion" and ver:                           # the Fusion CAM job: job.json + script (+ the part's STEP)
+                    from app.cam import fusion as cam_fusion
+                    prog = cam_db.program(q.get("result_id", ""), q.get("part_id", ""), ver)
+                    if not prog:
+                        raise ValueError("No such program version")
+                    step, meta = _step_and_meta(prog["job_id"])                 # no STEP yet: the zip says where to put it
+                    name, data = cam_fusion.package(prog, step, meta)
+                    return self._send(200, data, "application/zip", {"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+                if path == "/api/cam/fusion_status":
+                    from app.cam import fusion as cam_fusion
+                    return self._json(200, cam_fusion.status(q.get("name", "")))
+                if path == "/api/cam/download" and ver:
+                    name, data = cam.download(q.get("result_id", ""), q.get("part_id", ""), ver)
+                    return self._send(200, data, "text/plain; charset=utf-8", {"Content-Disposition": f'attachment; filename="{name}"',
+                                                                                "Cache-Control": "no-store"})
+            except ValueError as ex:
+                return self._json(409, {"error": str(ex)})
+            return self._json(404, {"error": "not found"})
         if path == "/api/config":
             return self._json(200, {"providers": providers(), "default": config.WORKER_LLM_PROVIDER, "max_files": MAX_FILES,
                                     "models": {"domo": config.DOMO_MODEL, "gemini": config.GEMINI_MODEL}})
@@ -2017,7 +2206,7 @@ class Handler(BaseHTTPRequestHandler):
         self._json(404, {"error": "not found"})
 
     def do_POST(self):
-        if self.path not in ("/api/read", "/api/reread", "/api/chat", "/api/review", "/api/plan", "/api/assess", "/api/clarify", "/api/parts/create", "/api/parts/upload", "/api/parts/confirm", "/api/parts/ai-resolve", "/api/parts/assemble", "/api/parts/assemble-approve", "/api/parts/build-in-solidworks", "/api/parts/build-all", "/api/parts/approve-all", "/api/assembly/read", "/api/assembly/review", "/api/assembly/model", "/api/workflow/start", "/api/workflow/decision"):
+        if self.path not in ("/api/read", "/api/reread", "/api/chat", "/api/review", "/api/plan", "/api/assess", "/api/clarify", "/api/parts/create", "/api/parts/upload", "/api/parts/confirm", "/api/parts/ai-resolve", "/api/parts/assemble", "/api/parts/assemble-approve", "/api/parts/build-in-solidworks", "/api/parts/build-all", "/api/parts/approve-all", "/api/assembly/read", "/api/assembly/review", "/api/assembly/model", "/api/workflow/start", "/api/workflow/decision", "/api/cam"):
             return self._json(404, {"error": "not found"})
         size = int(self.headers.get("Content-Length") or 0)
         if not 0 < size <= MAX_BODY:
@@ -2041,6 +2230,10 @@ class Handler(BaseHTTPRequestHandler):
                                                      str(body.get("target", "note")), body.get("text"), measurement=body.get("measurement"), view=body.get("view")))
                 finally:
                     _PLAN_LOCK.release()
+            if self.path == "/api/cam":                                         # machining: the person's actions (generate, edit, approve, machines)
+                if not self._same_origin_json():
+                    return self._json(403, {"error": "Use the Machining panel of this app"})
+                return self._json(200, cam_action(body, llm))
             if self.path == "/api/reread":
                 return self._json(200, reread_result(str(body.get("result_id", "")), rid, llm))
             if self.path.startswith("/api/workflow/"):

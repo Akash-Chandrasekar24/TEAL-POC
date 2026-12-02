@@ -122,8 +122,66 @@ card), `measure` (size, volume, bodies now), `look` (the part beside the drawing
 - The designer's message and their selection in SolidWorks come FIRST: build there.
 - Your summary says only what YOUR calls built and what you could not build and why.
 
+## 6b. Design rules: the mistakes real drawings caused (each one happened; check every list against them)
+**What a number measures** (find BOTH ends of its extension lines before using it)
+- A height runs to the face its extension line touches, not to the nearest one: "19" to the top of a pad on a 14 plate is not the plate;
+  "90" to a piston's crown edge is not the dome top (the dome rise is printed on its own). The thickness of the thing in between is then
+  derived (19 - 14 = pad height) or read to scale and marked.
+- A radius whose leader runs to a dashed centre line is the CENTRE-LINE radius (a pipe bend R260, R18.75): inside = R - OD/2, outside = R + OD/2.
+- An R between two lines or a line and a circle is usually a BLEND tangent to both, not the radius of the big feature: check where its centre
+  must be (a rod's R40 flank blend, R22.5 eye blend). The feature's own size is printed as its Ø.
+- Ø across hole centres on a round flange = bolt circle (PCD); a linear size between two hole centres = pitch. Ø57.5 flange with "47.5" between
+  opposite holes = PCD 47.5, not a second flange.
+- (360) in brackets = reference, already given by other sizes: use it to check, never add it twice.
+- Every dimension is printed once; a value printed for one part of an assembly belongs to that part only.
+
+**Positions: datums and chains**
+- Find the datum each position is measured from (an end face, a flange face, a centre line, the hub axis). Write every position as an ABSOLUTE
+  coordinate in one frame, and the chain in `derived_from`: 23.75 then 51.25 from the first feature = 75 from the flange face.
+- Chains must close: the sum of the pieces along an axis equals the printed overall size (a crankshaft: 80 + 38 + 4 x (15+46+15+38) + 15 = 589).
+  If it does not, a piece is missing (a fifth journal was left out) or misread: find it before writing.
+- Symmetric parts: a centre line means symmetric; positions given on one side mirror to the other.
+- A feature with no position on a symmetric part: centre it, mark it ASSUMED, ask in `needs_human`.
+
+**Counting and completeness**
+- Count the DRAWN instances, not the printed callouts: grooves, journals, webs, lands drawn identical take the printed size of the one that is
+  dimensioned (mark "drawn equal" in `derived_from`). Then check the count against 2X / 8-Ø / 4 cylinders.
+- Every boss, port, branch and hole seen in any view is an item of the list (or an unsupported line). Nothing is left for the SolidWorks
+  agent to add later: it can only guess the place. A cross boss at height 89 that is not in the list will be built at the wrong height.
+- Notes like "All R3" apply to the edges the note or its leader shows (concave shoulders); edges drawn sharp stay sharp.
+
+**Never invent**
+- `seen_dimensions` holds only text printed on the sheet, exactly as printed. A size used nowhere on the sheet (Ø127, a 4 mm chamfer that was
+  really a pocket depth) is a mistake, not a detail.
+- Blurred text: read it to scale against a clear dimension in the same view and say so; a value that contradicts the drawn geometry is wrong
+  (R2?0 drawn as 260 is 260, not 200).
+
+**Hollow parts: pipes, elbows, manifolds, cast bodies**
+- Hatching in a section = wall; the white inside = bore. A pipe is a TUBE (outside Ø and bore), hollow through every straight run and bend,
+  and through each flange.
+- Where a branch or a port meets another pipe, its bore OPENS into that pipe's bore (the section shows the opening): cut it down to the other
+  bore, never leave material across it, never run it through the far wall.
+- A hole drilled "through" a flange or a boss next to a bend or another body would also cut that body: give it the flange's thickness as its
+  depth (`floor_open` when it exits into air).
+- A flange's bolt holes are on the flange's own face, at its bolt circle / pitch, through its thickness only.
+- A tube, port or outlet standing on a CURVED pipe, or running along any axis, and a flange plate square to it (round, diamond, square), is
+  `drill` with `operation: boss`: the entry is where the solid starts (inside the pipe it joins), the direction the way it grows, depth its
+  length; an `outline` gives a non-round flange. It is never `unsupported`. Bores come after the bosses, each to its own length; a boss that
+  starts inside a pipe fills part of that bore, so drill that bore again afterwards. A bore cut along a path that is already partly
+  hollow (a bore drilled again, a bore running on into a tube) is `drill`, not `hole`: a hole's check expects a full cylinder of material.
+- A keyway (or any notch in a bore) is cut TOGETHER with its bore as one `profile_cut` outline (the bore's arc, the keyway's sides and
+  bottom); a keyway cut after the bore overlaps it, removes only its sliver, and its exact volume check fails.
+
+**Order** (with section 5)
+- A boss before every hole that passes through it; a branch tube before the hole that opens it into the main bore; the main bore last of
+  the cuts that cross it.
+- Mating sizes agree: a pin is its bore's size, a rod's bolt spacing equals its cap's, a piston's outside is the bore it runs in.
+
 ## 7. Before you answer
 - Every view and every printed number considered; every number used is printed, derived or ASSUMED with a reason.
 - The family is right (sheet metal is never a solid block; a turned part is never a stack of boxes).
 - Every hole, slot, bend and boss of the drawing is either an item or an unsupported line.
 - Counts match the callouts (2X, 4 holes, 13 bends).
+- Every height checked against BOTH ends of its extension lines; every position written as an absolute coordinate with its chain; every chain
+  adds up to the printed overall size.
+- Every bore of a hollow part is open end to end; no material is left across a bore where a branch or port meets it.

@@ -459,6 +459,21 @@ class SideCutParams(Strict):
     depth: Union[float, Literal["through"]] = Field("through", description="'through' the part's whole width, or a depth (a counterbore, a blind hole)")
     from_edge: Literal["top_edge", "bottom_edge"] = Field("top_edge", description="with a depth: the side face it is drilled from, as the TOP or BOTTOM "
                                                            "edge of the top-view outline")
+    operation: Literal["cut", "boss"] = Field("cut", description="cut = remove (holes, openings); boss = ADD the outlines as solid of `width` across "
+                                                     "the part: a web, rib or lug drawn in the side view (a sloped rib 12 thick, a rounded lug)")
+    width: Union[float, None] = Field(None, gt=0, description="boss only: its thickness across the part (as seen in the top view), e.g. the rib's printed 12")
+    across: float = Field(0, description="boss only: where its middle lies across the part, from the centre of the top-view outline (+ = toward its "
+                                         "top edge); 0 = centred")
+
+    @model_validator(mode="after")
+    def _boss(self):
+        if (self.operation == "boss") != (self.width is not None):
+            raise ValueError("a side boss (operation boss) needs its width, and only a boss has one")
+        if self.operation == "boss" and self.depth != "through":
+            raise ValueError("a side boss has a width, not a depth: leave depth at 'through'")
+        if self.operation == "cut" and self.across:
+            raise ValueError("`across` places a side boss: a side cut goes through the width or to a depth from an edge")
+        return self
 
 
 class FlatCircle(Strict):
@@ -549,6 +564,22 @@ class DrillParams(Strict):
     depth: Union[float, Literal["through"]] = Field("through", description="'through', or the depth from the entry point")
     counterbore_diameter: float | None = Field(None, gt=0)
     counterbore_depth: float | None = Field(None, gt=0)
+    operation: Literal["cut", "boss"] = Field("cut", description="cut = a hole; boss = ADD a solid along the axis instead: a tube or port standing "
+                                              "on a curved pipe, a rod along any direction, a flange plate square to that axis. The entry is where the "
+                                              "solid STARTS, the direction is the way it grows, depth is its length (then drill its bore as a cut)")
+    outline: Annotated[Union[Polygon, Segments, TangentChain], Field(discriminator="shape")] | None = Field(
+        None, description="boss only, instead of the round section: the section outline (a diamond or square flange) with frame 'centre', its "
+                          "points [u, v] measured from the boss axis on the plane square to it, u and v being the two top-view axes other than "
+                          "the direction's, in x, y, z order (direction along y: u = x, v = z). The direction must then lie along x, y or z")
+
+    @model_validator(mode="after")
+    def _boss(self):
+        if self.operation == "boss":
+            if self.depth == "through" or self.counterbore_diameter is not None:
+                raise ValueError("a drill boss has a length (depth as a number) and no counterbore")
+        elif self.outline is not None:
+            raise ValueError("an outline is only for operation boss")
+        return self
 
 
 class AngledBossParams(Strict):

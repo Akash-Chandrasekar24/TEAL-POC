@@ -4,10 +4,13 @@ import "./studio.css";
 
 // Three pages: Upload -> Review (AI reading, questions, your answers) -> SolidWorks (parts, build lists, one approval, build, check, export).
 // SolidWorks opens once the review is complete (or a build already exists). The four human pauses are unchanged.
-const FLOW = ["Upload", "Review", "SolidWorks"];
+const FLOW = ["Upload", "Review", "SolidWorks", "Machining"];
+const CADS = { solidworks: "SolidWorks", fusion: "Autodesk Fusion" };
+const savedCad = () => { try { const v = localStorage.getItem("elvora.cad"); return CADS[v] ? v : "solidworks"; } catch (e) { return "solidworks"; } };
 
 function App() {
   const [step, setStep] = useState(location.hash ? 2 : 1);
+  const [cad, setCad] = useState(savedCad);
   const [hasResult, setHasResult] = useState(false);
   const [phase, setPhase] = useState("");
   const [busy, setBusy] = useState(null);
@@ -15,7 +18,7 @@ function App() {
   const [reviewed, setReviewed] = useState(false);
   const [, refreshLayout] = useState(0);
   const statistics = useRef(null);
-  const upload = useRef(null), extract = useRef(null), reviewChat = useRef(null), solidworks = useRef(null);
+  const upload = useRef(null), extract = useRef(null), reviewChat = useRef(null), solidworks = useRef(null), machining = useRef(null);
 
   const building = Boolean(phase);                                   // a SolidWorks job exists (building, paused, preview, accepted ...)
 
@@ -30,6 +33,12 @@ function App() {
   }
 
   useLayoutEffect(() => { placeLegacyNodes(); });
+  useLayoutEffect(() => {                                            // the chosen CAD system, readable by the other scripts
+    window.cadSystem = () => cad; document.body.dataset.cad = cad;
+    try { localStorage.setItem("elvora.cad", cad); } catch (e) { /* private window: the choice lasts for this visit */ }
+    window.dispatchEvent(new CustomEvent("cadchange", { detail: cad }));
+  }, [cad]);
+  useLayoutEffect(() => { if (step === 4) window.camStepOpen?.(machining.current); }, [step]);
 
   useLayoutEffect(() => {
     const onResult = (event) => {
@@ -74,21 +83,23 @@ function App() {
     };
   }, []);
 
-  const canVisit = (index) => index === 1 || (index === 2 && hasResult) || (index === 3 && hasResult && (reviewed || building));
+  const canVisit = (index) => index === 1 || (index === 2 && hasResult) || (index >= 3 && hasResult && (reviewed || building));
   const titles = {
     1: ["From drawing to dimension.", "Start with your drawing. Shape what comes next."],
     2: ["Your drawing. Understood.", "Confident readings move forward. Review the exceptions and talk through the details with your agent."],
-    3: ["SolidWorks. Build it, check it, export it.", "Every part gets a build list, you approve once, SolidWorks builds each part in 3D. Compare each model with your drawing, then export."]
+    3: ["SolidWorks. Build it, check it, export it.", "Every part gets a build list, you approve once, SolidWorks builds each part in 3D. Compare each model with your drawing, then export."],
+    4: ["Machining. Tools and G-code.", "Every machine tool with its speed, feed and the operations it does; open a tool's code to see exactly the lines it runs. Edit the program and approve it for the machine."]
   };
   const move = (value) => setStep(value);
 
   return <>
     <header className="studio-header">
-      <div className="brand-lockup"><img className="brand-logo" src="/gwc-logo.svg" alt="GWC Data.Ai"/><h1>Drawing Studio</h1></div>
-      <div className="header-actions"><button type="button" className="history-btn">Recent drawings</button><div className="header-status">SolidWorks workspace</div></div>
+      <div className="brand-lockup"><img className="brand-logo" src="/gwc-logo.svg" alt="GWC Data.Ai"/><h1>Elvora</h1></div>
+      <div className="header-actions"><button type="button" className="history-btn">Recent drawings</button><label className="cad-pick"><span>CAD</span><select value={cad} aria-label="CAD system" onChange={(e) => setCad(e.target.value)}>{Object.entries(CADS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label></div>
     </header>
     <div className="studio-frame">
-      <nav aria-label="Drawing workflow"><ol className="stepper">{FLOW.map((label, i) => {
+      <nav aria-label="Drawing workflow"><ol className="stepper">{FLOW.map((flowLabel, i) => {
+        const label = i === 2 ? CADS[cad] : flowLabel;
         const page = i + 1, available = canVisit(page), active = page === step, done = (page === 1 && hasResult) || (page === 2 && reviewed) || (page === 3 && phase === "exported");
         return <li key={label}><button type="button" className={`stepper-item${active ? " active" : ""}${done ? " done" : ""}${available ? " available" : ""}`} aria-current={active ? "step" : undefined} aria-disabled={!available} onClick={() => available && move(page)}><span className="step-dot">{done ? "✓" : page}</span><span>{label}</span></button></li>;
       })}</ol></nav>
@@ -106,9 +117,15 @@ function App() {
       </section>
 
       <section className={`studio-page${step === 3 ? " active" : ""}`} aria-label="SolidWorks: build, check and export">
+        {cad === "fusion" && <div className="msg cad-note" role="note">Autodesk Fusion is selected. Building the 3D model in Fusion is not connected yet, so the model is still built in SolidWorks. Machining uses Fusion CAM: open step 4 and download the Fusion job.</div>}
         <div className="workflow-slot" ref={solidworks}/>
         {phaseError && step === 3 && <div className="msg err" role="alert">{phaseError}</div>}
-        <div className="step-footer"><button className="btn secondary" type="button" onClick={() => move(2)}>Back to review</button><span className="step-footnote">Nothing is built until you approve. Accept a model to unlock its export.</span></div>
+        <div className="step-footer"><button className="btn secondary" type="button" onClick={() => move(2)}>Back to review</button><span className="step-footnote">Nothing is built until you approve. Accept a model to unlock its export.</span>{building && <button className="btn" type="button" onClick={() => move(4)}>Go to machining <span aria-hidden="true">→</span></button>}</div>
+      </section>
+
+      <section className={`studio-page${step === 4 ? " active" : ""}`} aria-label="Machining: tools and G-code">
+        <div className="machining-slot" ref={machining}/>
+        <div className="step-footer"><button className="btn secondary" type="button" onClick={() => move(3)}>Back to SolidWorks</button><span className="step-footnote">A program is a draft until a person approves it; prove it on the machine first (dry run, single block).</span></div>
       </section>
     </div>
     {busy && <div className="processing-overlay" role="status" aria-live="polite"><div className={`processing-card${busy.pages?.length ? " with-pages" : ""}`}><div className="processing-spinner" aria-hidden="true"/><h2>{busy.title || "Processing drawing"}</h2><p>{busy.message || "The agents are working through this step."}</p>

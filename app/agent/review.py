@@ -129,6 +129,26 @@ def verify_receipt(job_dir, receipt):
             raise ValueError("The model/preview changed after review; generate and review it again")
 
 
+async def _part_meta(sw, unit: str) -> dict:
+    """What SolidWorks itself says about the part it is exporting (exact box in mm, volume in mm3): the other CAM tool checks its import
+    against these. A figure the bridge cannot give is left out, and the check for it is then skipped."""
+    from app.features.base import fast_bbox
+    meta = {"source": "solidworks", "unit": unit}
+    try:
+        bb = await fast_bbox(sw)
+        if bb is not None:
+            meta["bbox_mm"] = [[round(v * 1000, 3) for v in bb.lo], [round(v * 1000, 3) for v in bb.hi]]
+    except Exception:
+        pass
+    try:
+        m = re.search(r"volume=([0-9.Ee+-]+)", (await sw.analyze_model("mass_properties")).text)
+        if m:
+            meta["volume_mm3"] = round(float(m.group(1)) * 1e9, 1)
+    except Exception:
+        pass
+    return meta
+
+
 async def _export(approved, job_dir, receipt):
     verify_receipt(job_dir, receipt)
     if list_hash(approved) != receipt["approved_hash"]:
@@ -166,8 +186,10 @@ async def _export(approved, job_dir, receipt):
                     shutil.copyfile(dependency["path"], target)
                 await checked(sw.export_document("STEP", outputs["STEP"]))
                 await checked(sw.export_document("STL", outputs["STL"]))
+                meta = await _part_meta(sw, approved["unit"])
     if step_unit(outputs["STEP"]) != approved["unit"]:
         raise ValueError("Exported STEP has the wrong length unit")
+    outputs["STEP"].with_suffix(".meta.json").write_text(json.dumps(meta), encoding="utf-8")   # beside the STEP, not a deliverable: Fusion checks its import against it
     if sha256(outputs[native_key]) != receipt["files"][native_key]["sha256"]:
         raise ValueError("The native deliverable differs from the confirmed model")
     mesh = read_stl(outputs["STL"]).reshape(-1, 3)

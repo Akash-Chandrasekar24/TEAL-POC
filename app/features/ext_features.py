@@ -522,6 +522,8 @@ class SideCut:
     from_edge: str = "top_edge"          # with a depth: the face it starts from, as seen in the top view
     centre: tuple = (0.0, 0.0)           # where the top outline's box centre sits in the datum frame (see SideProfileCut)
     label: str = "side cut"
+    width: float | None = None           # set = a side BOSS (side_boss): the outlines grown this thick across, centred on `across`
+    across: float = 0.0                  # side boss: its mid plane, from the centre of the top outline (+ = toward the top edge of the top view)
 
     NAME = "side_cut"
 
@@ -535,9 +537,11 @@ class SideCut:
             raise FeatureRequestError(f"the depth must be between 0 and the part's width ({H:g})")
         if self.from_edge not in ("top_edge", "bottom_edge"):
             raise FeatureRequestError("from_edge is top_edge or bottom_edge (the face at that edge of the top-view outline)")
+        if self.width is not None and not (self.width > 0 and self.depth is None and abs(self.across) + self.width / 2 <= H / 2 + 1e-9):
+            raise FeatureRequestError(f"a side boss needs a positive width and must lie within the part's width ({H:g})")
         for loop in self.loops:
             x0, x1, z0, z1 = profile_bounds(list(loop))
-            if x1 < -W / 2 or x0 > W / 2 or z1 < 0 or z0 > T:
+            if x1 < -W / 2 or x0 > W / 2 or z1 < 0 or (z0 > T and self.width is None):      # a boss may stand above the base (on a boss)
                 raise FeatureRequestError("a side-view hole or outline lies outside the part")
 
     def area(self) -> float:
@@ -555,19 +559,27 @@ class SideCut:
         flip = lambda seg: {**seg, **{k: (seg[k] + cx) * f for k in ("x1", "x2", "cx") if k in seg}, **({"diameter": seg["diameter"] * f} if "diameter" in seg else {}),
                             **{k: -seg[k] * f for k in ("y1", "y2", "cy") if k in seg}, **({"dir": -seg["dir"]} if "dir" in seg else {})}
         segs = [flip(seg) for loop in self.loops for seg in loop]
+        if self.width is not None:                                              # side boss: both ways from its own mid plane
+            y = (cy + self.across) * f
+            one = {"operation": "boss", "plane": {"datum": "top", "offset": y}, "entities": ext_entities(segs, frame, y),
+                   "direction": [0.0, 1.0, 0.0], "end": "blind", "depth": self.width / 2 * f}
+            return [one, {**one, "direction": [0.0, -1.0, 0.0]}]
         if self.depth is None:                                                  # through: both ways from the mid plane (see SideProfileCut)
             one = {"operation": "cut", "plane": {"datum": "top", "offset": cy * f}, "entities": ext_entities(segs, frame, cy * f),
                    "direction": [0.0, 1.0, 0.0], "end": "blind", "depth": (H / 2 + 5) * f}
             return [one, {**one, "direction": [0.0, -1.0, 0.0]}]
-        # sketch at the FLOOR (inside the part) and cut out toward the face: measured in SolidWorks, a sketch on the face plane cutting
-        # inward is refused; from the floor outward it removes the exact counterbore
+        # sketch at the FLOOR (inside the part) and cut OUT to the face (+y for top_edge). The bridge's ext_sketch_extrude CUT goes
+        # opposite to the direction it is given (GeometryExtensions.cs DoDrill note), so the spec carries the inward direction: passing
+        # the outward one cut from the floor toward the middle (a rod cap lost its 18 middle band instead of the two outer 10 bands).
         sign = 1 if self.from_edge == "top_edge" else -1
         y0 = (cy + sign * (H / 2 - self.depth)) * f
         return [{"operation": "cut", "plane": {"datum": "top", "offset": y0}, "entities": ext_entities(segs, frame, y0),
-                 "direction": [0.0, float(sign), 0.0], "end": "blind", "depth": self.depth * f}]
+                 "direction": [0.0, float(-sign), 0.0], "end": "blind", "depth": self.depth * f}]
 
     def expected(self) -> Expect:
         W, H, T = self.size
+        if self.width is not None:                     # at most: the boss may overlap material already there; one body: it joins the part
+            return Expect(bound_mm3=self.area() * self.width * MM3_PER_UNIT3[self.unit], bodies=1)
         reach = H if self.depth is None else self.depth
         return Expect(bound_mm3=-self.area() * reach * MM3_PER_UNIT3[self.unit], bodies=None)    # at most: the part need not be full across
 
@@ -603,8 +615,67 @@ class Drill:
     counterbore: tuple | None = None     # (diameter, depth)
     reach: float = 0.0                   # the longest straight line through the part (bounds a through hole)
     label: str = "drill"
+    operation: str = "cut"               # 'boss': a solid grown along the axis from the entry (a tube on a curved pipe, a flange plate)
+    outline: tuple | None = None         # boss only: the section (segments, drawing unit) in the (u, v) frame of uv(); None = round
 
     NAME = "drill"
+
+    def uv(self) -> tuple[list, list]:
+        """The plane square to the axis: u, v = the two model axes other than the direction's, in x, y, z order (axis-aligned only)."""
+        n = math.hypot(*self.direction)
+        k = [i for i in range(3) if abs(abs(self.direction[i]) / n - 1) < 1e-9]
+        if not k:
+            raise FeatureRequestError("a drill boss with an outline must point along x, y or z")
+        u, v = [i for i in range(3) if i != k[0]]
+        return [1.0 if i == u else 0.0 for i in range(3)], [1.0 if i == v else 0.0 for i in range(3)]
+
+    def section_area(self) -> float:
+        if self.outline is None:
+            return math.pi / 4 * self.diameter ** 2
+        from app.geometry import profile_area
+        return abs(profile_area(list(self.outline)))
+
+    def boss_box(self) -> tuple:
+        """The world box (drawing unit) of the solid a drill boss adds: the section's extent across the axis, the length along it."""
+        n = math.hypot(*self.direction)
+        a = self.entry
+        b = [a[i] + self.direction[i] / n * self.depth for i in range(3)]
+        lo, hi = [min(a[i], b[i]) for i in range(3)], [max(a[i], b[i]) for i in range(3)]
+        if self.outline is None:
+            r = self.diameter / 2
+            for i in range(3):                          # a round section: r across the axis (its share of each world axis)
+                s = r * math.sqrt(max(0.0, 1 - (self.direction[i] / n) ** 2))
+                lo[i] -= s; hi[i] += s
+        else:
+            from app.geometry import profile_bounds
+            x0, x1, y0, y1 = profile_bounds(list(self.outline))
+            u, v = self.uv()
+            iu, iv = u.index(1.0), v.index(1.0)
+            lo[iu] += x0; hi[iu] += x1; lo[iv] += y0; hi[iv] += y1
+        return tuple(lo), tuple(hi)
+
+    def boss_spec(self, plane: str) -> dict:
+        f = factor(self.unit)
+        n = math.hypot(*self.direction)
+        c = [v * f for v in self.entry]
+        if self.outline is None:
+            ents = [{"kind": "circle", "center": c, "radius": self.diameter / 2 * f}]
+        else:
+            u, v = self.uv()
+            W = lambda a, b: [c[i] + (a * u[i] + b * v[i]) * f for i in range(3)]
+            ents = []
+            for s in self.outline:
+                if s["kind"] == "line":
+                    ents.append({"kind": "line", "p1": W(s["x1"], s["y1"]), "p2": W(s["x2"], s["y2"])})
+                elif s["kind"] == "arc":
+                    mx, my = _mid(s)
+                    ents.append({"kind": "arc", "center": W(s["cx"], s["cy"]), "p1": W(s["x1"], s["y1"]), "p2": W(s["x2"], s["y2"]), "mid": W(mx, my)})
+                elif s["kind"] == "circle":
+                    ents.append({"kind": "circle", "center": W(s["cx"], s["cy"]), "radius": s["diameter"] / 2 * f})
+                else:
+                    raise FeatureRequestError(f"segment kind {s['kind']!r} cannot be sketched")
+        return {"operation": "boss", "plane": {"name": plane}, "entities": ents, "direction": [x / n for x in self.direction],
+                "end": "blind", "depth": self.depth * f}
 
     def validate(self) -> None:
         factor(self.unit)
@@ -614,11 +685,20 @@ class Drill:
             raise FeatureRequestError("a drill needs a positive diameter, and a positive depth unless it goes through")
         if self.counterbore is not None and not (self.counterbore[0] > self.diameter and self.counterbore[1] > 0):
             raise FeatureRequestError("a counterbore is wider than the hole and has a positive depth")
+        if self.operation == "boss":
+            if self.depth is None or self.counterbore is not None:
+                raise FeatureRequestError("a drill boss needs its length (depth) and takes no counterbore")
+            if self.outline is not None:
+                self.uv()
+        elif self.outline is not None:
+            raise FeatureRequestError("an outline is only for a drill boss")
 
     def spec(self) -> dict:
         self.validate()
         f = factor(self.unit)
         n = math.hypot(*self.direction)
+        if self.operation == "boss":                                            # the bridge makes the plane square to the axis, nothing cut
+            return {"point": [v * f for v in self.entry], "direction": [v / n for v in self.direction], "cuts": []}
         # 'through' = a blind cut 1 m long: SolidWorks refused through_all on the drill's reference plane (measured); 1 m passes any part here
         cuts = [{"radius": self.diameter / 2 * f, "end": "blind", "depth": 1.0 if self.depth is None else self.depth * f}]
         if self.counterbore is not None:
@@ -627,6 +707,8 @@ class Drill:
 
     def expected(self) -> Expect:
         k = MM3_PER_UNIT3[self.unit]
+        if self.operation == "boss":                    # at most: it may overlap the pipe it stands on; one body: it joins the part
+            return Expect(bound_mm3=self.section_area() * self.depth * k, bodies=1)
         length = self.depth if self.depth is not None else self.reach
         removed = math.pi / 4 * self.diameter ** 2 * length
         if self.counterbore is not None:
@@ -641,5 +723,10 @@ class Drill:
     async def apply(self, ctx: FeatureContext) -> FeatureResult:
         spec = self.spec()
         res = FeatureResult(self.NAME)
+        if self.operation == "boss":
+            plane = _ok(await ctx.sw.geometry("ext_drill", spec), "the plane square to the boss axis")["plane"]
+            res.verdicts.append(await ctx.verifier.run_step(self.label, lambda: ctx.sw.geometry("ext_sketch_extrude", self.boss_spec(plane)),
+                                                            self.expected()))
+            return res
         res.verdicts.append(await ctx.verifier.run_step(self.label, lambda: ctx.sw.geometry("ext_drill", spec), self.expected()))
         return res

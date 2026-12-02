@@ -607,3 +607,153 @@ body[data-step="2"].chat-wide #agent-chat{height:100%!important}
 .fix-you,.fix-agent{margin:0;padding:8px 12px;border-radius:10px;max-width:85%}
 .fix-you{align-self:flex-end;background:var(--brand);color:#fff}
 .fix-agent{align-self:flex-start;background:#fff;border:1px solid var(--line)}
+
+/* Machining panel (cam.js): flat cards, clear hierarchy, tables first */
+.cam{--cam-ink:#0f1729;--cam-muted:#5b6b80;--cam-line:#e3e3dc;--cam-soft:#fafaf7;--cam-ok:#1f7a4a;--cam-ok-bg:#e7f5ec;
+  --cam-todo:#8a5a00;--cam-todo-bg:#fff4dc;--cam-bad:#b4372c;--cam-bad-bg:#fdecea;
+  flex-basis:100%;display:grid;gap:14px;margin-top:.7rem;color:var(--cam-ink);font-size:14px;line-height:1.5}
+.cam h4{margin:0;font-size:17px;font-weight:650}
+.cam h5{margin:0;font-size:15px;font-weight:650}
+.cam-head{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;padding:14px 16px;background:#fff;border:1px solid var(--cam-line);border-radius:12px}
+.cam-card{background:#fff;border:1px solid var(--cam-line);border-radius:12px;padding:14px 16px;display:grid;gap:12px;min-width:0}
+.cam-card-head{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between}
+.cam-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.cam .btn{min-height:36px}
+.cam .btn.small{min-height:32px;padding:4px 12px;font-size:13px}
+.cam .btn.danger{background:#fff;color:var(--cam-bad);border:1px solid #efc3bd}
+.cam .btn.danger:hover{background:var(--cam-bad-bg)}
+.cam a.btn{display:inline-flex;align-items:center;text-decoration:none}
+.cam-chip{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;font-size:12.5px;font-weight:600;white-space:nowrap}
+.cam-chip.ok{background:var(--cam-ok-bg);color:var(--cam-ok)}
+.cam-chip.todo{background:var(--cam-todo-bg);color:var(--cam-todo)}
+.cam-chip.bad{background:var(--cam-bad-bg);color:var(--cam-bad)}
+.cam-busy{display:flex;gap:12px;align-items:center;padding:18px 16px;background:#fff;border:1px solid var(--cam-line);border-radius:12px;color:var(--cam-muted)}
+.cam-alert{margin:0;padding:10px 12px;border-radius:10px;background:var(--cam-bad-bg);color:var(--cam-bad);font-weight:500}
+.cam-hint{margin:0;color:var(--cam-muted);font-size:12.5px}
+.cam-facts{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(190px,100%),1fr));gap:10px 16px;margin:0}
+.cam-facts div{min-width:0}
+.cam-facts dt{font-size:12px;color:var(--cam-muted);text-transform:uppercase;letter-spacing:.04em}
+.cam-facts dd{margin:2px 0 0;font-weight:550;overflow-wrap:anywhere}
+.cam-job-edit{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:flex-end}
+.cam label{display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--cam-muted);font-weight:500}
+.cam label.check{flex-direction:row;align-items:center;gap:8px;color:var(--cam-ink)}
+.cam select,.cam input[type=text],.cam input[type=number]{min-height:36px;padding:6px 10px;border:1px solid #cfd2cb;border-radius:8px;background:#fff;
+  color:var(--cam-ink);font:inherit;font-size:14px;min-width:0}
+.cam-job-edit select{min-width:min(320px,100%)}
+.cam-table-wrap{overflow-x:auto;border:1px solid var(--cam-line);border-radius:10px}
+.cam-table-wrap:focus-visible{outline:2px solid var(--brand-ring);outline-offset:2px}
+.cam-table{border-collapse:collapse;width:100%;font-size:13.5px}
+.cam-table th{position:sticky;top:0;background:var(--cam-soft);text-align:left;font-size:12px;color:var(--cam-muted);font-weight:600;
+  text-transform:uppercase;letter-spacing:.03em;padding:8px 10px;border-bottom:1px solid var(--cam-line);white-space:nowrap}
+.cam-table td{padding:9px 10px;border-bottom:1px solid var(--cam-line);vertical-align:top}
+.cam-table tbody tr:last-child td{border-bottom:0}
+.cam-table tbody tr:hover td{background:#fbfaff}
+.cam-table tr.editing td{background:var(--brand-soft)}
+.cam-table td.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+.cam-table td.strong{font-weight:700}
+.cam-table td.tool-name{min-width:220px;font-weight:550}
+.cam-table td.ops ul{margin:0;padding-left:1.1em;min-width:220px}
+.cam-table tr.cam-edit-row td{background:var(--brand-soft)}
+.cam-edit{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:flex-end}
+.cam-edit select{min-width:min(340px,100%)}
+.cam-edit input{width:150px}
+.cam-form{border:1px solid var(--cam-line);border-radius:10px;padding:12px 14px;margin:0;display:grid;gap:10px;background:var(--cam-soft)}
+.cam-form legend{font-weight:650;padding:0 6px}
+.cam-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(200px,100%),1fr));gap:10px 14px}
+.cam-grid label.wide{grid-column:1/-1}
+.cam-grid textarea{font:12.5px/1.45 ui-monospace,Consolas,monospace;border:1px solid #cfd2cb;border-radius:8px;padding:6px 8px}
+.cam-setups{margin:0;padding-left:1.3em;display:grid;gap:6px}
+.cam-setups b{display:block}
+.cam-setups span{color:var(--cam-muted);font-size:13px}
+.cam-warnings{margin:0;padding:10px 12px 10px 28px;background:var(--cam-todo-bg);border-radius:10px;color:#5c3d00;display:grid;gap:4px}
+.cam-why summary{cursor:pointer;color:var(--brand);font-weight:600;min-height:32px;display:flex;align-items:center}
+.cam-why ul{margin:.3rem 0 0;padding-left:1.2em;color:var(--cam-muted);display:grid;gap:3px}
+.cam-code-box{display:flex;border:1px solid var(--cam-line);border-radius:10px;overflow:hidden;height:460px;background:#fbfbf8}
+.cam-gutter{margin:0;padding:10px 8px;min-width:3.6em;text-align:right;color:#8a96a6;background:#f1f1ec;overflow:hidden;user-select:none;
+  font:12.5px/1.5 ui-monospace,Consolas,monospace;border-right:1px solid var(--cam-line)}
+.cam-code{flex:1;border:0;resize:none;padding:10px 12px;font:12.5px/1.5 ui-monospace,Consolas,monospace;white-space:pre;overflow:auto;background:transparent;color:var(--cam-ink)}
+.cam-code:focus{outline:2px solid var(--brand-ring);outline-offset:-2px}
+.cam-issues{list-style:none;margin:0;padding:0;max-height:180px;overflow:auto;display:grid;gap:2px}
+.cam-issue{border:0;background:none;padding:4px 0;text-align:left;font-size:13px;cursor:pointer;min-height:28px}
+.cam-issue.error{color:var(--cam-bad)}
+.cam-issue.warning{color:var(--cam-todo)}
+.cam-issue:hover{text-decoration:underline}
+.cam-code-actions{justify-content:space-between}
+.cam-approve{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-left:auto}
+.cam-approve label{flex-direction:row;align-items:center}
+.cam-approve input{width:200px}
+@media (max-width:640px){.cam-head,.cam-card{padding:12px}.cam-code-box{height:360px}.cam-approve{margin-left:0}}
+.cam-busy{flex-direction:column;align-items:stretch}
+.cam-busy-head{display:flex;gap:12px;align-items:center;color:var(--cam-ink)}
+.cam-log{list-style:none;margin:0;padding:0;display:grid;gap:4px;font-size:13px}
+.cam-log li{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline}
+.cam-log .mark{width:1.2em;text-align:center;font-weight:700}
+.cam-log li.done .mark{color:var(--cam-ok)}
+.cam-log li.failed .mark{color:var(--cam-bad)}
+.cam-log li.running .mark{color:var(--brand)}
+.cam-log li.note{color:var(--cam-muted)}
+.cam-log .agent{min-width:9.5em;font-weight:600;color:var(--cam-muted);text-transform:uppercase;font-size:11.5px;letter-spacing:.04em}
+.cam .btn:disabled{opacity:.45;cursor:not-allowed;box-shadow:none}
+.cam-table td.tool-name{display:table-cell}
+.cam-table td.tool-name .tool-title{display:block;margin-bottom:6px}
+.cam-table td.ops ul{min-width:200px}
+.cam-head .cam-actions{margin-left:auto}
+@media (max-width:640px){.cam-head .cam-actions{margin-left:0}.cam-job-edit label{width:100%}.cam-job-edit select{min-width:0;width:100%}}
+.cam-card,.cam-form{grid-template-columns:minmax(0,1fr)}
+
+/* verification agent result on a built part */
+.verify-box{flex-basis:100%;font-size:12.5px}
+.flow-item .verify-chip{display:inline-block;padding:2px 10px;border-radius:999px;font-weight:600;font-size:12.5px}
+.flow-item .verify-chip.ok{background:#e7f5ec;color:#1f7a4a}
+.flow-item .verify-chip.bad{background:#fff4dc;color:#8a5a00}
+.verify-box summary{cursor:pointer}
+.verify-box ul{margin:.3rem 0 0;padding-left:1.2rem;color:#5c3d00}
+.flow-item .cam-open{min-height:32px;padding:4px 12px;font-size:13px;font-weight:600}
+
+/* ui.css styles any .num as a small blue pill: inside the machining tables it is a plain number cell */
+.cam-table td.num{display:table-cell;background:none;color:inherit;height:auto;min-width:0;border-radius:0;font-size:inherit;place-items:normal}
+
+/* ---------------------------------------------------------------- studio step 4: Machining (machining.js) */
+.machining-slot{min-height:200px}
+.mstep-empty{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:28px}
+.mstep-empty .btn{width:auto}
+.cam.cam-step{display:grid;gap:16px;font-size:14px}
+.mstep-head{display:flex;flex-wrap:wrap;align-items:center;gap:12px 18px;padding:16px 20px;background:#fff;border:1px solid var(--cam-line);border-radius:16px}
+.mstep-title{flex:1 1 320px;min-width:0}
+.mstep-title h3{margin:0;font-size:19px;font-weight:650;letter-spacing:-.01em}
+.mstep-title p{margin:2px 0 0;color:var(--cam-muted);font-size:13px}
+.mstep-part{min-width:180px}
+.cam-step .btn{width:auto;margin:0}
+.mstep-tabs{display:inline-flex;gap:4px;padding:4px;background:#ecebe4;border-radius:999px;justify-self:start}
+.mstep-tab{border:0;background:none;padding:9px 20px;min-height:40px;border-radius:999px;font-weight:600;font-size:13.5px;color:var(--cam-muted)}
+.mstep-tab:hover{color:var(--cam-ink)}
+.mstep-tab.on{background:#fff;color:var(--brand);box-shadow:0 1px 6px #0f172914}
+.mstep-tables{display:grid;gap:16px}
+.mstep-two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(380px,100%),1fr));gap:16px;align-items:start}
+/* a dark, numbered code box (the tools table's Code column) */
+.m3d-code{display:flex;max-height:240px;overflow:auto;border-radius:10px;background:#16141c;border:1px solid #2a2533}
+.m3d-code pre{margin:0;padding:10px 10px;font:12px/18px ui-monospace,Consolas,"Cascadia Mono",monospace;white-space:pre}
+.m3d-code .g{color:#6f6880;text-align:right;background:#1d1a24;border-right:1px solid #2a2533;user-select:none;position:sticky;left:0}
+.m3d-code .c{color:#ece7f3;flex:1}
+/* program view: a tall dark editor */
+.cam-step .cam-code-box{height:min(70vh,760px);background:#16141c;border-color:#2a2533}
+.cam-step .cam-gutter{background:#1d1a24;color:#6f6880;border-right:1px solid #2a2533}
+.cam-step .cam-gutter,.cam-step .cam-code{font:13px/20px ui-monospace,Consolas,"Cascadia Mono",monospace;padding-top:12px;padding-bottom:12px}
+.cam-step .cam-code{color:#ece7f3;caret-color:#f89e61}
+.cam-step .cam-code::selection{background:#6f2b8b88}
+@media (max-width:640px){.mstep-head{padding:14px}.mstep-tab{padding:8px 14px}}
+/* the tools table's Code column: a tool's G-code, operation by operation, opened under its row */
+.cam-table td.code-cell{white-space:nowrap}
+.cam .cam-code-btn{font-family:ui-monospace,Consolas,monospace;font-weight:600;letter-spacing:.01em}
+.cam-table tr.cam-code-row td{background:#faf8fc;padding:12px 14px}
+.cam-toolcode{display:grid;gap:14px}
+.cam-toolcode-op{display:grid;gap:8px}
+.cam-toolcode-op header{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}
+.cam-toolcode-op header .btn{margin-left:auto}
+.cam-toolcode .m3d-code{max-height:300px}
+.cam-table tr.cam-code-row td{max-width:0}.cam-toolcode,.cam-toolcode-op{min-width:0;width:100%}
+
+.cad-pick{display:flex;align-items:center;gap:8px;font:500 12.5px var(--font);color:var(--muted)}
+.cad-pick select{border:1px solid #0f17291a;background:#ffffffb3;border-radius:999px;padding:7px 12px;font:500 12.5px var(--font);color:var(--ink);cursor:pointer}
+.cad-pick select:focus-visible{outline:2px solid var(--brand,#6f2b8b);outline-offset:2px}
+.cad-note{margin:0 0 16px}

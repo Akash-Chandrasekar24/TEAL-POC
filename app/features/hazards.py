@@ -15,7 +15,11 @@ def downward_faces_at(faces: list[dict], frame: PlaneFrame, at_m: float) -> list
     ax = frame.normal_axis
     return [p for p in faces
             if p.get("planar") and abs(abs(p["normal"][ax]) - 1) < 1e-3
-            and p["normal"][ax] < 0 and abs(p["point"][ax] - at_m) <= POS_TOL_M]
+            and p["normal"][ax] < 0 and abs(p["point"][ax] - at_m) <= POS_TOL_M
+            and p.get("area", 1.0) >= SLIVER_M2]
+
+
+SLIVER_M2 = 0.5e-6      # under 0.5 mm2: a sliver where two outlines meet a few microns apart (seen: 0.0 mm2 under a raised loop), never sketched on
 
 
 def refuse_mirrored_frame(faces: list[dict], frame: PlaneFrame, at_m: float, what: str) -> None:

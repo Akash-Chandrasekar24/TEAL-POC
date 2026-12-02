@@ -56,6 +56,7 @@ class BuildContext:
     turned_profile: list | None = None                   # that base's half-section (u, r) and axis: what turned_axial / cross_hole build on
     turned_axis: str | None = None
     base_feature: Any = None                             # the base item's feature (a shell checks it is a plain box or cylinder)
+    base_id: str | None = None                           # the base item's id: "<base id>.top" / ".bottom" name its front / back face
     anchors: dict = field(default_factory=dict)          # name -> Anchor: the flat faces earlier items created ("F6.top", "F5.end"); filled by the runner's prepare()
     height_varies: bool = False                          # a side_profile_cut shaped the base: a through cut from front / back crosses different heights
 
@@ -143,6 +144,9 @@ def where_for(ctx: BuildContext, face: str | None, on: str | None, offset: float
     if on is not None:
         if face is not None:
             raise FeatureRequestError(f"{what}: give `face` OR `on`, not both")
+        base_face = {"top": "front", "front": "front", "bottom": "back", "back": "back"}.get(on.rsplit(".", 1)[-1])
+        if ctx.base_id and on.rsplit(".", 1)[0] == ctx.base_id and base_face and on not in ctx.anchors:
+            return where(ctx, base_face, what, boss, offset)                    # the base's own end faces, named like any boss's
         return where_on(ctx, on, what, boss, offset)
     if face is None:
         raise FeatureRequestError(f"{what}: give `face` (a face of the base) or `on` (a face an earlier item made)")
@@ -631,7 +635,8 @@ def build_side_cut(p: P.SideCutParams, ctx: BuildContext, label: str) -> SideCut
         loops.append(tuple(_shift(segs, W / 2, 0.0)))
     if not loops:
         raise FeatureRequestError("give the holes or outlines seen in the side view")
-    return SideCut(ctx.unit, tuple(loops), (W, H, ctx.thickness), None if p.depth == "through" else p.depth, p.from_edge, _outline_centre(ctx), label=label)
+    return SideCut(ctx.unit, tuple(loops), (W, H, ctx.thickness), None if p.depth == "through" else p.depth, p.from_edge, _outline_centre(ctx), label=label,
+                   width=p.width, across=p.across)
 
 
 def _outline_centre(ctx: BuildContext) -> tuple[float, float]:
@@ -655,8 +660,15 @@ def build_drill(p: P.DrillParams, ctx: BuildContext, label: str) -> Drill:
         raise FeatureRequestError("a counterbore needs both its diameter and its depth")
     W, H = ctx.outline_wh
     reach = math.sqrt(W * W + H * H + ctx.thickness ** 2)
+    outline = None
+    if p.outline is not None:
+        segs, centred = _raw_outline(p.outline, ctx)
+        if not centred:
+            raise FeatureRequestError("a drill boss outline is written with frame 'centre': [u, v] from the boss axis")
+        outline = tuple(segs)
     return Drill(ctx.unit, entry, tuple(p.direction), p.diameter, None if p.depth == "through" else p.depth,
-                 (p.counterbore_diameter, p.counterbore_depth) if p.counterbore_diameter else None, reach, label=label)
+                 (p.counterbore_diameter, p.counterbore_depth) if p.counterbore_diameter else None, reach, label=label,
+                 operation=p.operation, outline=outline)
 
 
 def build_angled_boss(p: P.AngledBossParams, ctx: BuildContext, label: str) -> AngledBoss:
@@ -932,12 +944,16 @@ MENU: dict[str, MenuEntry] = {e.name: e for e in [
         build_angled_boss, _COMMON),
     MenuEntry(
         "drill", P.DrillParams,
-        "A round hole along ANY direction from an entry point: angled holes, holes in side faces, a bore down a boss that sticks out sideways.",
+        "A round hole along ANY direction from an entry point: angled holes, holes in side faces, a bore down a boss that sticks out sideways. "
+        "With operation 'boss' it ADDS a solid along any axis instead: a tube or port standing on a curved pipe, a side outlet, a flange "
+        "plate square to that axis (round, or an outline such as a diamond flange).",
         "Give the entry point (as a top-view position + its height above the back face, or `at_model_mm` straight from a point the designer "
         "selected in SolidWorks), the direction INTO the material ([x, y, z] in the top view's axes, which are the model's axes), the diameter "
         "and 'through' or a depth from the entry; an optional counterbore. For a bore down a cylinder: enter at the centre of its end face, "
         "direction along its axis, depth = its length (a 'through' hole also cuts whatever lies further along the axis).",
-        ("round holes only", "the entry point should lie on the part's surface", "a counterbore needs both its diameter and its depth"),
+        ("round holes only", "the entry point should lie on the part's surface", "a counterbore needs both its diameter and its depth",
+         "boss: entry = where the solid starts (inside the pipe it joins, so it overlaps it), direction = the way it grows, depth = its length; "
+         "an outline needs the direction along x, y or z; drill its bore afterwards with a cut, and re-drill any bore the boss filled"),
         {"entry": {"x": 0, "y": 0}, "entry_height": 5, "direction": [1, 0, 0], "diameter": 6, "depth": 20},
         build_drill, _COMMON),
     MenuEntry(
@@ -955,10 +971,13 @@ MENU: dict[str, MenuEntry] = {e.name: e for e in [
     MenuEntry(
         "side_cut", P.SideCutParams,
         "After an extruded base: holes and openings drawn in the SIDE view, cut sideways across the part's width: pinch-bolt holes and their "
-        "counterbores (a hole 10.5 through + a 22 counterbore to depth 28 from one side), the split of a clamp end, a cross hole.",
+        "counterbores (a hole 10.5 through + a 22 counterbore to depth 28 from one side), the split of a clamp end, a cross hole; or, as a boss, "
+        "a rib, web or lug drawn in the side view, added at a given width across.",
         "Give round holes by their centre (x from the left edge of the base outline, y = height above the back face) and diameter, or openings "
         "as closed outlines in the same frame; 'through' the width, or a depth from the face at the top or bottom edge of the top-view outline. "
-        "A counterbored hole is two side cuts: the small hole through, the counterbore to its depth.",
+        "A counterbored hole is two side cuts: the small hole through, the counterbore to its depth. With `operation: boss` the outlines are ADDED "
+        "instead, `width` thick across the part and centred `across` from the middle of the top view: a sloped rib or web, a rounded lug seen in "
+        "the side view (it may stand on bosses and overlap them).",
         ("an extruded base only", "straight across the width (square to the side view)", "the volume is checked as an upper bound"),
         {"holes": [{"x": 20, "y": 5, "diameter": 4}], "depth": "through"},
         build_side_cut, _COMMON),
