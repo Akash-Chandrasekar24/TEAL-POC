@@ -374,6 +374,32 @@ def plan_here(job, body):
     job["post"]["capability"] = "turning" if job["process"] == "turning" else "milling"
 
 
+def post_program(app, cam, ops, folder, filename, display_name, turning, vendor="Autodesk", match="fanuc"):
+    """Post these operations with Autodesk's generic post for the process (Fusion's post library); returns the NC file's path."""
+    q = adsk.cam.CAMManager.get().libraryManager.postLibrary.createQuery(adsk.cam.LibraryLocations.Fusion360LibraryLocation)
+    q.vendor = vendor
+    q.capability = adsk.cam.PostCapabilities.Turning if turning else adsk.cam.PostCapabilities.Milling
+    posts = list(q.execute())
+    post = next((c for c in posts if match in c.description.lower()), posts[0] if posts else None)
+    if post is None:
+        raise RuntimeError(f"no {vendor} {'turning' if turning else 'milling'} post found")
+    ni = cam.ncPrograms.createInput()
+    ni.displayName = display_name
+    pr = ni.parameters
+    setp(pr, "nc_program_filename", filename, expr=False)
+    setp(pr, "nc_program_nc_extension", post.extension, expr=False)
+    setp(pr, "nc_program_output_folder", folder.replace("\\", "/"), expr=False)
+    setp(pr, "nc_program_openInEditor", False, expr=False)
+    ni.operations = ops
+    prog = cam.ncPrograms.add(ni)
+    prog.postConfiguration = post
+    prog.postProcess(adsk.cam.NCProgramPostProcessOptions.create())
+    while app.hasActiveJobs:
+        time.sleep(2)
+        adsk.doEvents()
+    return os.path.join(folder, filename + post.extension)
+
+
 def run(context):
     run_job(HERE)
 
@@ -390,6 +416,7 @@ def run_job(folder, quiet=False):
     step("import the STEP", lambda: app.importManager.importToNewDocument(
         app.importManager.createSTEPImportOptions(os.path.join(HERE, job["model"]))))
     cam = get_cam(app, ui)
+    step("tag the document with the job", lambda: app.activeDocument.attributes.add("TealCam", "job", os.path.basename(HERE)))   # the MCP tools find it by this
     body = cam.designRootOccurrence.bRepBodies.item(0)
     bx = body.boundingBox                                                       # cm
     problems = compare_import(job.get("expect") or {}, [abs(bx.maxPoint.x - bx.minPoint.x) * 10, abs(bx.maxPoint.y - bx.minPoint.y) * 10,
@@ -485,31 +512,9 @@ def run_job(folder, quiet=False):
     step("wait for toolpaths", lambda: wait_for(fut))                            # without this wait the post hangs Fusion in an "active job" state
     R["bad_ops"] = [str(o.name) for o in ops_made if not o.isToolpathValid]
     R["op_messages"] = [m for o in ops_made for m in op_messages(o)]             # Fusion's own warnings: tool reach, collisions, gouges
-    q = adsk.cam.CAMManager.get().libraryManager.postLibrary.createQuery(adsk.cam.LibraryLocations.Fusion360LibraryLocation)
-    q.vendor = job["post"]["vendor"]
-    q.capability = adsk.cam.PostCapabilities.Turning if turning else adsk.cam.PostCapabilities.Milling
-    posts = list(q.execute())
-    post = next((c for c in posts if job["post"]["match"] in c.description.lower()), posts[0] if posts else None)
-    if post:
-        def post_it():
-            ni = cam.ncPrograms.createInput()
-            ni.displayName = job["part"]
-            pr = ni.parameters
-            setp(pr, "nc_program_filename", job["post"]["filename"], expr=False)
-            setp(pr, "nc_program_nc_extension", post.extension, expr=False)
-            setp(pr, "nc_program_output_folder", HERE.replace("\\", "/"), expr=False)
-            setp(pr, "nc_program_openInEditor", False, expr=False)
-            ni.operations = ops_made
-            prog = cam.ncPrograms.add(ni)
-            prog.postConfiguration = post
-            prog.postProcess(adsk.cam.NCProgramPostProcessOptions.create())
-            while app.hasActiveJobs:
-                time.sleep(2)
-                adsk.doEvents()
-            R["nc"] = os.path.join(HERE, job["post"]["filename"] + post.extension)
-        step("post the NC file", post_it)
-    else:
-        R["steps"].append({"step": "choose a post", "ok": False, "error": f"no Autodesk {'turning' if turning else 'milling'} post found"})
+    def post_it():
+        R["nc"] = post_program(app, cam, ops_made, HERE, job["post"]["filename"], job["part"], turning, job["post"]["vendor"], job["post"]["match"])
+    step("post the NC file", post_it)
     json.dump(R, open(os.path.join(HERE, "result.json"), "w", encoding="utf-8"), indent=1)
     failed = [x["step"] for x in R["steps"] if not x["ok"]]
     if quiet:

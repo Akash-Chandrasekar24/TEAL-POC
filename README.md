@@ -146,6 +146,19 @@ name; a job can be cancelled. The add-in reloads `fusion_planner.py` and `fusion
 no Fusion restart. The "Fusion job" download is the other way round (the app's own plan, run by hand in Fusion). Parameter names
 and strategy ids are unverified until a real Fusion run.
 
+When a Fusion-planned job comes back with problems (a step Fusion refused, an operation without a valid toolpath, Fusion's warnings, a
+hole no tool fitted), the **Fusion agent** (`app/agents/fusion_agent.py`) works on the job's open Fusion document through the
+**Fusion CAM MCP server** (`app/integrations/fusion/mcp_server.py`, MCPServer = FastMCP in mcp 2.x): it looks, changes tools,
+parameters or operations, regenerates, and the job is posted again; its G-code and what it did come back to the app. Guards in code:
+only this job, a fixed set of tools and parameters, speeds and feeds inside the machine's limits, a turn budget
+(`FUSION_AGENT_TURNS`, default 8). `FUSION_AGENT=off` switches it off. The MCP server reaches Fusion through the add-in's bridge
+(127.0.0.1, a token in `FusionInbox\.bridge.json`); Claude Code can use it too:
+`claude mcp add fusion-cam -- ..\.venv\Scripts\python -m app.integrations.fusion.mcp_server` (from `backend\`). Its 20 tools:
+list_jobs, read_part_features, list_setups, get_operation_info, set_operation_parameter, get_tool_libraries, search_tools,
+assign_tool, get_available_machines, get_machine_details, assign_machine, get_materials, set_stock_material, configure_stock,
+create_cam_setup, create_cam_operation, delete_operation, generate_toolpath, check_toolpath, post_process. There is no simulation
+tool: Fusion's API cannot run the machining simulation.
+
 ## Review dimensions and generate a build-list draft
 
 The browser compiles reviewed dimensions into a provenance-bound plan, then asks

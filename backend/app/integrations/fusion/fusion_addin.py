@@ -5,7 +5,9 @@ add-in folder: TealCam.py = this file, its manifest, and fusion_script.py), then
 
 fusion_planner.py (the machining plan) and fusion_script.py (building it in Fusion) are reloaded before every job: install newer ones
 and the next job uses them, without restarting Fusion.
-A job with a `cancel` file is never started (the app's Cancel button writes it)."""
+A job with a `cancel` file is never started (the app's Cancel button writes it).
+The add-in also serves the CAM tools (fusion_tools.py) to the Fusion MCP server through fusion_bridge (127.0.0.1, a token), each call
+run on Fusion's main thread."""
 import importlib
 import json
 import os
@@ -19,13 +21,42 @@ import adsk.core
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:                                                    # fusion_script.py sits beside this file
     sys.path.insert(0, HERE)
+import fusion_bridge  # noqa: E402
 import fusion_planner  # noqa: E402
 import fusion_script  # noqa: E402
+import fusion_tools  # noqa: E402
 
 INBOX = Path(os.getenv("FUSION_INBOX") or Path.home() / "FusionInbox")
 EVENT = "TealCamJob"
+TOOL_EVENT = "TealCamTool"
 _stop = threading.Event()
 _keep = []
+_calls = []                                                                 # MCP tool calls waiting for Fusion's main thread
+_bridge = None
+
+
+def _on_main_thread(tool, args):
+    """The bridge's dispatch: queue the call, wake Fusion's main thread (fireCustomEvent is thread-safe), wait for the result."""
+    item = {"tool": tool, "args": args, "done": threading.Event(), "out": None}
+    _calls.append(item)
+    adsk.core.Application.get().fireCustomEvent(TOOL_EVENT)
+    if not item["done"].wait(fusion_bridge.TIMEOUT_S):
+        return {"error": f"Fusion did not answer {tool} within {fusion_bridge.TIMEOUT_S:.0f} s (busy with a job?)"}
+    return item["out"]
+
+
+class _ToolHandler(adsk.core.CustomEventHandler):
+    def notify(self, args):
+        global fusion_tools
+        while _calls:
+            item = _calls.pop(0)
+            try:
+                fusion_tools = importlib.reload(fusion_tools)                   # the newest installed tools
+                item["out"] = fusion_tools.call(item["tool"], item["args"])
+            except Exception as ex:
+                item["out"] = {"error": f"{type(ex).__name__}: {ex}"}
+            finally:
+                item["done"].set()
 
 
 def _waiting(job: Path) -> bool:
@@ -64,9 +95,19 @@ def run(context):
     h = _Handler()
     ev.add(h)
     _keep.append(h)
+    tev = app.registerCustomEvent(TOOL_EVENT)
+    th = _ToolHandler()
+    tev.add(th)
+    _keep.append(th)
+    global _bridge
+    _bridge = fusion_bridge.serve(_on_main_thread, INBOX)                       # the MCP server connects here (127.0.0.1 + token)
     threading.Thread(target=_poll, args=(app,), daemon=True).start()
 
 
 def stop(context):
     _stop.set()
+    if _bridge:
+        _bridge.shutdown()
+        (INBOX / fusion_bridge.FILE).unlink(missing_ok=True)
     adsk.core.Application.get().unregisterCustomEvent(EVENT)
+    adsk.core.Application.get().unregisterCustomEvent(TOOL_EVENT)

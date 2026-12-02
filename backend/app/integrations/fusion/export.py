@@ -103,12 +103,65 @@ def status(name: str) -> dict:
            + ([{"step": "fatal", "error": str(r["fatal"])[-300:]}] if r.get("fatal") else []),
            "skipped": r.get("skipped", []), "bad_ops": r.get("bad_ops", []), "op_messages": r.get("op_messages", []),
            "recognized": {k: r[k] for k in ("holes_recognized", "pockets_recognized") if k in r}, "stopped": r.get("stopped")}
+    job = json.loads((d / "job.json").read_text(encoding="utf-8"))
+    if job.get("mode") == "plan" and out["state"] == "done" and not out["stopped"]:
+        agent = _agent_stage(d, job, r)                                       # problems: the agent works on them in Fusion first
+        if agent.get("state") == "fixing":
+            return {**out, "state": "fixing", "problems": agent["problems"]}
+        if agent:
+            out["agent"] = agent
     nc = Path(r["nc"]) if r.get("nc") else None
+    if out.get("agent", {}).get("nc") and Path(out["agent"]["nc"]).is_file():
+        nc = Path(out["agent"]["nc"])                                         # the agent's program replaces the first one
     if nc and nc.is_file():
         out.update(_read_back(d, nc))
     elif out["state"] == "done" and not out["stopped"]:
         out["stopped"] = "Fusion wrote no G-code"
     return out
+
+
+def problems_of(r: dict) -> list:
+    """What the agent should look at: steps Fusion refused, Fusion's messages, operations without a valid toolpath, the plan's warnings."""
+    out = [{"refused_step": x["step"], "error": (x.get("error") or "").strip().split("\n")[-1][:300]}
+           for x in r.get("steps", []) if not x["ok"] and x.get("error") != "cancelled"]
+    out += [{"fusion_message": m} for m in r.get("op_messages", [])]
+    out += [{"no_valid_toolpath": o} for o in r.get("bad_ops", [])]
+    out += [{"plan_warning": w} for w in (r.get("plan") or {}).get("warnings", [])]
+    return out
+
+
+_AGENT = threading.Lock()
+
+
+def _agent_stage(d: Path, job: dict, r: dict) -> dict:
+    """{} when there is nothing to fix; {"state": "fixing", ...} while the agent works; its outcome when it has finished."""
+    done = d / "agent.json"
+    if done.is_file():
+        return json.loads(done.read_text(encoding="utf-8"))
+    if os.getenv("FUSION_AGENT", "on").strip().lower() in ("off", "0", "false", "no"):
+        return {}                                                             # switched off: the program comes back as Fusion made it
+    probs = problems_of(r)
+    if not probs:
+        return {}
+    with _AGENT:
+        running = d / "agent.running"
+        if not running.exists() and not done.exists():
+            running.write_text("1", encoding="utf-8")
+            threading.Thread(target=_run_agent, args=(d, job, probs), daemon=True).start()
+    return {"state": "fixing", "problems": len(probs)}
+
+
+def _run_agent(d: Path, job: dict, probs: list) -> None:
+    from dataclasses import asdict
+    from app.agents import fusion_agent
+    try:
+        out = fusion_agent.run_fix(d.name, probs, job["inputs"]["machine"], job["post"]["filename"] + "-ai",
+                                   turning=job.get("process") == "turning")
+        result = asdict(out)
+    except Exception as ex:                                                   # never leave the job waiting forever
+        result = {"status": "failed", "summary": str(ex)[:500], "actions": [], "nc": None}
+    (d / "agent.json").write_text(json.dumps(result, default=str), encoding="utf-8")
+    (d / "agent.running").unlink(missing_ok=True)
 
 
 def _read_back(d: Path, nc: Path) -> dict:
@@ -126,8 +179,13 @@ def _read_back(d: Path, nc: Path) -> dict:
             result = json.loads((d / "result.json").read_text(encoding="utf-8"))
             if not result.get("plan"):
                 return {"version": None, "read_back": "Fusion posted code but sent no plan"}
+            plan = dict(result["plan"])
+            agent = json.loads((d / "agent.json").read_text(encoding="utf-8")) if (d / "agent.json").is_file() else None
+            if agent and agent.get("status") == "fixed":                      # what the agent changed travels with the program
+                plan["notes"] = [*plan.get("notes", []), f"Fixed by the AI in Fusion: {agent.get('summary', '')}"]
+                plan["agent_actions"] = agent.get("actions", [])
             saved = service.save_fusion_plan(src["result_id"], src["part_id"], src["job_id"], src["machine_id"], src["material_id"], code,
-                                             result["plan"], note=f"planned and posted by Fusion ({d.name})")
+                                             plan, note=f"planned and posted by Fusion ({d.name})" + (", fixed by the AI" if agent and agent.get("status") == "fixed" else ""))
         else:
             saved = service.save_posted(src["result_id"], src["part_id"], int(src["version"]), code, note=f"posted by Fusion ({d.name})")
         info = {"version": saved["program"]["version"], "check": {"errors": saved["check"]["errors"], "warnings": saved["check"]["warnings"]}}

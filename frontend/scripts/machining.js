@@ -117,7 +117,8 @@ async function camFusionRun(root, s, p, send, box) {
       await new Promise((ok) => setTimeout(ok, 2000));
       st = await camGet(`/api/cam/fusion_status?name=${encodeURIComponent(name)}`);
       const secs = Math.round((Date.now() - t0) / 1000);
-      state.textContent = st.state === "running" ? `Fusion is working… (${secs} s)`
+      state.textContent = st.state === "fixing" ? `Fusion finished with ${st.problems} problem(s): the AI is working on them in Fusion… (${secs} s)`
+        : st.state === "running" ? `Fusion is working… (${secs} s)`
         : st.state === "waiting" && secs > FUSION_PICKUP_S ? `Fusion has not taken the job after ${secs} s: is Fusion open with the TealCam add-in running? (Cancel to stop waiting)`
         : st.state === "waiting" ? `Waiting for Fusion… (${secs} s)` : state.textContent;
       if (cancelled && st.state === "waiting") break;
@@ -126,6 +127,14 @@ async function camFusionRun(root, s, p, send, box) {
     box.replaceChildren();
     if (st.state !== "done") { line("Cancelled: Fusion will not run this job."); return; }
     if (st.stopped) line(`Fusion stopped: ${st.stopped}`, "cam-alert");
+    if (st.agent) {
+      const said = { fixed: "fixed problems and posted the program again", unchanged: "changed nothing", gave_up: "gave up: a person takes over",
+                     failed: "could not run" }[st.agent.status] || st.agent.status;
+      line(`AI in Fusion ${said}${st.agent.summary ? ": " + st.agent.summary : ""}`, st.agent.status === "fixed" ? "" : "cam-alert");
+      const acts = (st.agent.actions || []).filter((a) => !["done", "give_up"].includes(a.tool));
+      if (acts.length) box.append(el("details", {}, el("summary", { text: `What the AI did in Fusion (${acts.length} call(s))` }),
+        el("ul", {}, acts.map((a) => el("li", { text: `${a.tool}${a.why ? " – " + a.why : ""}${a.result && (a.result.refused || a.result.error) ? " (" + (a.result.refused || a.result.error) + ")" : ""}` })))));
+    }
     if (st.version) {
       line(`Fusion planned and posted the program: it came back as version ${st.version}, ${st.check.errors} error(s), ${st.check.warnings} warning(s) in the checks.`);
       const open = el("button", { type: "button", class: "btn small", text: `Show version ${st.version}` });
