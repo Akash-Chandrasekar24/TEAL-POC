@@ -90,12 +90,44 @@ def wait_for(future, seconds=300):
         adsk.doEvents()
 
 
-def find_tool(lib, t):
-    """The library tool of this type and diameter (the sample's way), else a tool made from our own data."""
-    for tool in lib:
-        ty = tool.parameters.itemByName("tool_type").value.value
-        d = tool.parameters.itemByName("tool_diameter").value.value * 10          # library units are cm
-        if ty == t["type"] and t["diameter"] and abs(d - t["diameter"]) < 0.01:
+LIBRARIES = ("systemlibraryroot://Samples/Milling Tools (Metric).json",          # Basic Milling sample
+             "systemlibraryroot://Samples/Hole Making Tools (Metric).json")     # Hole sample: drills, spot drills, taps
+
+
+def tool_libraries():
+    out = []
+    mgr = adsk.cam.CAMManager.get().libraryManager.toolLibraries
+    for url in LIBRARIES:
+        try:
+            lib = mgr.toolLibraryAtURL(adsk.core.URL.create(url))              # None when this Fusion has no such library
+            if lib:
+                out.append(lib)
+        except Exception:
+            pass
+    R["tool_libraries"] = len(out)
+    return out
+
+
+def _param(tool, name):
+    try:
+        return tool.parameters.itemByName(name).value.value
+    except Exception:
+        return None
+
+
+def find_tool(libs, t):
+    """The library tool of this type family and diameter (and pitch for a tap), from Autodesk's sample libraries; else a tool made from
+    our own data. Type names differ between libraries ('tap right hand', 'tap'), so the first word of the type is matched."""
+    family = t["type"].split()[0]
+    for lib in libs:
+        for tool in lib:
+            ty = str(_param(tool, "tool_type") or "")
+            d = (_param(tool, "tool_diameter") or 0) * 10                       # library units are cm
+            if not (ty.startswith(family) and t["diameter"] and abs(d - t["diameter"]) < 0.01):
+                continue
+            pitch = _param(tool, "tool_threadPitch")
+            if t.get("pitch") and pitch and abs(pitch * 10 - t["pitch"]) > 0.01:
+                continue
             return tool
     geo = {"DC": t["diameter"], "NOF": t["flutes"] or 2, "LCF": t["flute_length"], "OAL": t["overall_length"], "RE": t["corner_radius"]}
     if t.get("pitch"):
@@ -233,15 +265,28 @@ def face_up(body, up):
     return best
 
 
+def _edge_dir(e):
+    g = e.geometry
+    return adsk.core.Vector3D.create(g.endPoint.x - g.startPoint.x, g.endPoint.y - g.startPoint.y, g.endPoint.z - g.startPoint.z)
+
+
 def orient(su, body, up):
-    """Turn the setup's WCS so its Z axis is `up` (the face that points up on this side, or the spindle axis), X along a straight edge."""
+    """Turn the setup's WCS so Z points `up`: the documented way is mode 'axesXY' with an X and a Y axis (edges), Z = X x Y. Two
+    perpendicular straight edges of the face that points up are taken, in the order whose cross product points up."""
     pr = su.parameters
     top = face_up(body, up)
-    edge = next((e for e in top.edges if e.geometry.objectType == adsk.core.Line3D.classType()), None)
-    set_choice(pr, "wcs_orientation_mode", ["axesZX", "selectZAxisXAxis", "axesZ"])
-    pr.itemByName("wcs_orientation_axisZ").value.value = [top]
-    if edge is not None:
-        pr.itemByName("wcs_orientation_axisX").value.value = [edge]
+    r = top.evaluator.getNormalAtPoint(top.pointOnFace)
+    n = r[1] if isinstance(r, tuple) else r
+    lines = [e for e in top.edges if e.geometry.objectType == adsk.core.Line3D.classType()]
+    pair = next(((a, b) for i, a in enumerate(lines) for b in lines[i + 1:] if abs(_edge_dir(a).dotProduct(_edge_dir(b))) < 1e-6), None)
+    if pair is None:
+        raise RuntimeError(f"the face that points {up} has no two square straight edges: set this setup's WCS by hand")
+    x, y = pair
+    if _edge_dir(x).crossProduct(_edge_dir(y)).dotProduct(n) < 0:
+        x, y = y, x                                                             # X x Y must point up
+    setp(pr, "wcs_orientation_mode", "axesXY", enum=True)
+    pr.itemByName("wcs_orientation_axisX").value.value = [x]
+    pr.itemByName("wcs_orientation_axisY").value.value = [y]
 
 
 def op_messages(op):
@@ -281,9 +326,8 @@ def read_features(body):
                     continue
                 main = cyl[-1]                                                  # the deepest bore; wider ones above are counterbores
                 d = float(main.topDiameter) * 10
-                holes.append({"d": round(d, 3), "up": _dir(segs[0].axis), "depth": round(sum(float(g.height) for g in segs) * 10, 3),
-                              "through": segs[-1].holeSegmentType == adsk.cam.HoleSegmentType.HoleSegmentTypeCylinder,
-                              "threaded": any(bool(g.isThreaded) for g in segs),
+                holes.append({"d": round(d, 3), "up": _dir(hole.axis), "depth": round(float(hole.totalLength) * 10, 3),
+                              "through": bool(hole.isThrough), "threaded": bool(hole.isThreaded),
                               "counterbore": any(float(g.topDiameter) * 10 > d + 0.05 for g in cyl)})
     except Exception:
         note = "hole recognition not available (Manufacturing Extension?): no holes planned"
@@ -366,8 +410,7 @@ def run_job(folder, quiet=False):
             if not quiet:
                 ui.messageBox("Stopped: " + R["stopped"])
             return
-    lib = adsk.cam.CAMManager.get().libraryManager.toolLibraries.toolLibraryAtURL(
-        adsk.core.URL.create("systemlibraryroot://Samples/Milling Tools (Metric).json"))
+    lib = tool_libraries()
     ops_made, setups = [], {}
     turning = job.get("process") == "turning"
     for item in job.get("skipped", []):                                         # operations with no Fusion equivalent: reported, never dropped quietly
@@ -377,23 +420,20 @@ def run_job(folder, quiet=False):
         def make_setup(s=s):
             si = cam.setups.createInput(adsk.cam.OperationTypes.TurningOperation if turning else adsk.cam.OperationTypes.MillingOperation)
             si.models = [body]
+            si.stockMode = adsk.cam.SetupStockModes.RelativeCylinderStock if turning else adsk.cam.SetupStockModes.RelativeBoxStock
             su = cam.setups.add(si)
             su.name = s["title"]
             pr = su.parameters
             st = job["stock"]
-            if turning:
-                step("stock: relative cylinder", lambda: setp(pr, "job_stockMode", "relativecylinder", enum=True))
-                step("stock offset sides", lambda: setp_any(pr, ("job_stockOffset", "job_stockOffsetSides"), f"{st['side']} mm"))
-            else:
-                su.stockMode = adsk.cam.SetupStockModes.RelativeBoxStock
-                step("stock mode", lambda: setp(pr, "job_stockMode", "default", enum=True))      # 'default' = relative size box (verified on Fusion 2705)
-                step("stock offset sides", lambda: setp_any(pr, ("job_stockOffset", "job_stockOffsetSides"), f"{st['side']} mm"))
+            step("stock offsets: simple", lambda: setp(pr, "job_stockOffsetMode", "simple", enum=True))           # documented
+            step("stock offset sides", lambda: setp_any(pr, ("job_stockOffsetSides", "job_stockOffset"), f"{st['side']} mm"))
+            if not turning:
                 step("stock offset top", lambda: setp(pr, "job_stockOffsetTop", f"{st['top']} mm"))
                 step("stock offset bottom", lambda: setp(pr, "job_stockOffsetBottom", f"{st['bottom']} mm"))
             if s["up"] != "+z" or turning:                                      # Z along the side that points up / along the spindle
                 step(f"setup {s['id']}: WCS Z axis {s['up']}", lambda: orient(su, body, s["up"]))
-            setp(pr, "wcs_origin_mode", "modelPoint")
-            setp(pr, "wcs_origin_boxPoint", job["wcs_box_point"])
+            step(f"setup {s['id']}: WCS origin mode", lambda: set_choice(pr, "wcs_origin_mode", ["modelPoint", "stockPoint"]))
+            step(f"setup {s['id']}: WCS origin {job['wcs_box_point']}", lambda: setp(pr, "wcs_origin_boxPoint", job["wcs_box_point"], expr=False))
             return su
         setups[s["id"]] = step(f"setup {s['id']}: {s['title']}", make_setup)
     for o in job["ops"]:
@@ -434,8 +474,8 @@ def run_job(folder, quiet=False):
                 faces = hole_faces(body, o.get("hole_diameter"), up)
                 if not faces:
                     raise RuntimeError(f"no hole of D{o['hole_diameter']:g} found in the model" if o.get("hole_diameter") else "no hole found in the model")
-                setp(pr, "holeMode", "selectedFaces")
-                pr.itemByName("holeFaces").value.value = faces
+                step(f"{o['title']}: hole mode", lambda: setp(pr, "holeMode", "selectedFaces", enum=True))
+                pr.itemByName("holeFaces").value.value = faces                    # documented (Hole sample)
             return op
         op = step(f"operation: {o['title']}", make_op)
         if op:
