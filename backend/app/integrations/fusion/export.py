@@ -255,6 +255,39 @@ def _read_back(d: Path, nc: Path) -> dict:
         return info
 
 
+def list_jobs(limit: int = 15) -> list[dict]:
+    """Recent Fusion jobs read from the inbox files only (no recommendation or agent is started by looking)."""
+    out = []
+    if not INBOX.is_dir():
+        return out
+    for d in sorted((p for p in INBOX.iterdir() if (p / "job.json").is_file()), key=lambda p: p.stat().st_mtime, reverse=True)[:limit]:
+        state = ("cancelled" if (d / "cancel").exists() and not (d / "result.json").exists() else "done" if (d / "result.json").exists()
+                 else "running" if (d / "running").exists() else "waiting")
+        try:
+            mode = json.loads((d / "job.json").read_text(encoding="utf-8")).get("mode") or "job"
+        except (OSError, ValueError):
+            mode = "?"
+        out.append({"name": d.name, "mode": mode, "state": state, "imported": (d / "imported.json").is_file(),
+                    "agent": (d / "agent.json").is_file(), "modified": d.stat().st_mtime})
+    return out
+
+
+def bridge_status() -> dict:
+    """Is the TealCam add-in listening? Its connection file, and whether its port answers."""
+    import socket
+    from app.integrations.fusion import fusion_bridge
+    f = INBOX / fusion_bridge.FILE
+    if not f.is_file():
+        return {"connected": False, "detail": "the TealCam add-in is not running (no connection file)"}
+    try:
+        info = json.loads(f.read_text(encoding="utf-8"))
+        with socket.create_connection(("127.0.0.1", int(info["port"])), timeout=0.4):
+            pass
+        return {"connected": True, "detail": f"listening on port {info['port']}"}
+    except (OSError, ValueError, KeyError):
+        return {"connected": False, "detail": "the add-in's connection file is stale: Fusion or the add-in has stopped"}
+
+
 def cancel(name: str) -> dict:
     """Stop a job: the add-in will not start it, or stops before its next step (a step Fusion is computing finishes first)."""
     d = INBOX / Path(name).name

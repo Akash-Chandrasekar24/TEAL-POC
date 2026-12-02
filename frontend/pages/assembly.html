@@ -2,19 +2,20 @@
 <html lang="en">
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Assembly planner</title>
+<script>try{var q=new URLSearchParams(location.search).get("theme");if(q==="dark"||q==="light")localStorage.setItem("elvora.theme",q);document.documentElement.dataset.theme=localStorage.getItem("elvora.theme")==="dark"?"dark":"light"}catch(e){}</script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="/app.css">
 <style>
-:root{color-scheme:light dark;font:15px/1.5 system-ui,sans-serif;--line:#8793a866;--muted:#788392}
-body{max-width:1200px;margin:24px auto;padding:0 20px}h1{margin-bottom:4px}h2{font-size:19px}
-section{border:1px solid var(--line);border-radius:10px;padding:18px;margin:20px 0}
-label{display:inline-flex;flex-direction:column;gap:5px;margin:0 12px 10px 0}
-input,select,button,textarea{font:inherit;padding:7px;border:1px solid var(--line);border-radius:5px}
-button,a{cursor:pointer}button:disabled{opacity:.5;cursor:wait}a{color:#5389ee}
-textarea{box-sizing:border-box;width:100%;height:480px;font:13px/1.5 ui-monospace,monospace;tab-size:2}
-table{border-collapse:collapse;width:100%;font-size:14px}td,th{text-align:left;vertical-align:top;border-bottom:1px solid var(--line);padding:8px}
-.scroll{overflow-x:auto}.muted{color:var(--muted)}#message{white-space:pre-wrap}#blockers{color:#d77d30}
-.actions{display:flex;gap:12px;flex-wrap:wrap;align-items:center}code{overflow-wrap:anywhere}#download[hidden]{display:none}
+/* the assembly planner: a single column page in the app's tokens */
+body{max-width:1200px;margin:0 auto;padding:var(--s6)}
+section{margin:var(--s5) 0;padding:var(--s5);border:1px solid var(--line);border-radius:var(--r3);background:var(--surface)}
+label{display:inline-flex;flex-direction:column;gap:5px;margin:0 12px 10px 0;font-size:12.5px;font-weight:600;color:var(--text-2)}
+button{min-height:36px;padding:0 14px;border:1px solid var(--line-2);border-radius:var(--r2);background:var(--surface);font-weight:600}
+button:hover{background:var(--surface-3)}button:disabled{opacity:.5;cursor:wait}
+textarea{width:100%;height:480px;font:13px/1.5 var(--font-code);tab-size:2}
+.scroll{overflow-x:auto}#message{white-space:pre-wrap}#blockers{color:var(--warn)}
+.actions{display:flex;gap:12px;flex-wrap:wrap;align-items:center}code{overflow-wrap:anywhere}
 </style>
-<link rel="stylesheet" href="/brand.css">
 <h1>Assembly planner</h1>
 <p class="muted">Drawing evidence → reviewed components → placements and mates → checked assembly</p>
 <p><a href="/">Drawing reader</a> · <a id="drawing" href="/">View source sheets</a></p>

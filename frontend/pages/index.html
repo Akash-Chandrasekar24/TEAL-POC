@@ -4,12 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Elvora</title>
-<link rel="stylesheet" href="/ui.css">
-<link rel="stylesheet" href="/brand.css">
+<script>try{var q=new URLSearchParams(location.search).get("theme");if(q==="dark"||q==="light")localStorage.setItem("elvora.theme",q);document.documentElement.dataset.theme=localStorage.getItem("elvora.theme")==="dark"?"dark":"light"}catch(e){document.documentElement.dataset.theme="light"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="/app.css">
 </head>
 <body>
 <div id="studio-root"></div>
-<button type="button" class="ai-fab" aria-label="Open the AI assistant"><span aria-hidden="true">✦</span> AI assistant</button>
+<button type="button" class="ai-fab" aria-label="Open the AI assistant"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9Z"/><path d="M19 17v4M17 19h4"/></svg>Assistant</button>
 <div id="legacy-workspace">
 <header>
   <h1>Elvora</h1>
@@ -1377,25 +1380,12 @@ async function openHistory() {
 }
 document.addEventListener("click", (e) => { if (e.target && e.target.closest && e.target.closest(".history-btn")) openHistory(); });
 
-// ---- the drawing leans gently toward the pointer (depth cue); off for reduced motion
-const _calm = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-document.addEventListener("pointermove", (e) => {
-  if (_calm || !e.target || !e.target.closest) return;
-  const fig = e.target.closest(".source-review .figure");
-  document.querySelectorAll(".source-review .figure.tilt").forEach((f) => { if (f !== fig) { f.classList.remove("tilt"); f.style.removeProperty("--rx"); f.style.removeProperty("--ry"); } });
-  if (!fig) return;
-  const r = fig.getBoundingClientRect();
-  const x = (e.clientX - r.left) / r.width - 0.5, y = (e.clientY - r.top) / r.height - 0.5;
-  fig.classList.add("tilt");
-  fig.style.setProperty("--ry", `${(x * 3).toFixed(2)}deg`);
-  fig.style.setProperty("--rx", `${(-y * 3).toFixed(2)}deg`);
-});
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && document.body.classList.contains("chat-wide") && document.body.dataset.step === "2") document.body.classList.remove("chat-wide"); });
 window.addEventListener("hashchange", openFromHash);
 renderAgentChat(null);
 loadConfig().catch((error) => { $("#status").textContent = error.message; });
 openFromHash().catch((error) => { $("#main").textContent = `Could not load drawing: ${error.message}`; });
 </script>
-<script src="/ui.js?v=3"></script>
+<script src="/ui.js?v=4"></script>
 </body>
 </html>

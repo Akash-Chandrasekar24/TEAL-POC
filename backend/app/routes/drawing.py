@@ -19,6 +19,20 @@ def settings(req):
                            "models": {"domo": config.DOMO_MODEL, "gemini": config.GEMINI_MODEL}})
 
 
+@get(r"/api/system")
+def system(req):
+    """What the app is connected to: SolidWorks, the Fusion add-in, the model, and recent Fusion jobs (the System page)."""
+    from app.integrations.fusion import export as fusion
+    from app.services.parts import solidworks_status
+    try:
+        sw = solidworks_status()
+    except Exception as ex:                                                   # not Windows / no SolidWorks: say so, never fail the page
+        sw = {"ready": False, "detail": str(ex)[:200]}
+    return req._json(200, {"solidworks": sw, "fusion": {**fusion.bridge_status(), "inbox": str(fusion.INBOX), "jobs": fusion.list_jobs()},
+                           "model": {"providers": server.providers(), "default": config.WORKER_LLM_PROVIDER,
+                                     "names": {"domo": config.DOMO_MODEL, "gemini": config.GEMINI_MODEL}}})
+
+
 @get(r"/api/results")
 def results(req):
     return req._json(200, {"results": server.recent_results()})

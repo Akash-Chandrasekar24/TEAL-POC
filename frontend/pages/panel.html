@@ -6,19 +6,23 @@
 <title>GWC SolidWorks agent</title>
 <!-- Shown inside SolidWorks' Task Pane by the Windows web browser control (the Internet Explorer engine): plain ES5, no fetch, no modules. -->
 <style>
-  body{font:13px "Segoe UI",Arial,sans-serif;color:#0f1729;background:#fff;margin:0;padding:10px}
-  h1{font-size:15px;margin:0 0 8px;color:#6f2b8b}
+  /* The SolidWorks Task Pane runs the Internet Explorer engine: no CSS variables, so the brand values are written out here
+     (the GWC theme: navy ink, brand purple, purple-soft, drawer border). Everywhere else the app uses the theme tokens. */
+  body{font:13px Montserrat,"Segoe UI",Arial,sans-serif;color:#1f2f59;background:#f7f7fc;margin:0;padding:12px}
+  h1{font-size:14px;font-weight:700;margin:0 0 10px;color:#6f3dba}
   select,textarea,button{font:inherit;width:100%;box-sizing:border-box}
-  textarea{height:70px;margin-top:8px}
-  button{margin-top:6px;padding:7px;border:0;border-radius:6px;background:#6f2b8b;color:#fff;cursor:pointer}
-  button[disabled]{background:#b9a3c4;cursor:default}
-  .msg{margin:6px 0;padding:7px 9px;border-radius:8px}
-  .you{background:#6f2b8b;color:#fff;margin-left:18px}
-  .agent{background:#f3ecf7;margin-right:18px}
-  .hint{color:#65758b;font-size:12px}
-  #log{margin-top:8px;font-size:12px;max-height:220px;overflow:auto;border-top:1px solid #ddddd5}
-  #log div{padding:3px 0;border-bottom:1px solid #f0f0ea}
-  .k-agent{color:#6f2b8b}.k-warn{color:#b45309}
+  select,textarea{border:1px solid #e2e4f0;border-radius:8px;background:#fff;color:#1f2f59;padding:6px 8px}
+  textarea{height:72px;margin-top:8px}
+  button{margin-top:8px;padding:9px;border:0;border-radius:8px;background:#6f3dba;color:#fff;font-weight:600;cursor:pointer}
+  button:hover{background:#4d8eeb}
+  button[disabled]{background:#eef1f6;color:#64748b;cursor:default}
+  .msg{margin:6px 0;padding:8px 10px;border-radius:10px;line-height:1.45}
+  .you{background:#6f3dba;color:#fff;margin-left:20px}
+  .agent{background:#fff;border:1px solid #e2e4f0;margin-right:20px}
+  .hint{color:#64748b;font-size:12px}
+  #log{margin-top:10px;font-size:12px;max-height:220px;overflow:auto;border-top:1px solid #e2e4f0}
+  #log div{padding:4px 0;border-bottom:1px solid #eef1f6}
+  .k-agent{color:#6f3dba}.k-warn{color:#b45309}
 </style>
 </head>
 <body>

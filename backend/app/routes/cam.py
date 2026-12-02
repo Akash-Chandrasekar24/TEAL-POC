@@ -53,6 +53,16 @@ def fusion_job(req, q, ver):                                                # th
     return req._send(200, data, "application/zip", {"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
 
 
+@get(r"/api/cam/programs")
+@_cam
+def programs(req, q, ver):
+    """Every program's newest version, with the drawing it belongs to (the Programs page)."""
+    from app.db import cam as cam_db
+    names = {r["id"]: r["name"] for r in server.recent_results(500)}
+    rows = [{**p, "drawing": names.get(p["result_id"], p["result_id"])} for p in cam_db.latest_programs()]
+    return req._json(200, {"programs": rows})
+
+
 @get(r"/api/cam/fusion_status")
 @_cam
 def fusion_status(req, q, ver):

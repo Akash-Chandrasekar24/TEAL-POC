@@ -252,6 +252,14 @@ def program_versions(rid: str, part_id: str) -> list[dict]:
     return out
 
 
+def latest_programs(limit: int = 200) -> list[dict]:
+    """The newest version of every program (one row per drawing and part), newest first, with how many versions it has."""
+    return rows("SELECT p.result_id, p.part_id, p.version, p.machine_id, p.material_id, p.status, p.note, p.author, p.approved_by, p.created, "
+                "c.n AS versions FROM programs p JOIN (SELECT result_id, part_id, MAX(version) AS v, COUNT(*) AS n FROM programs "
+                "GROUP BY result_id, part_id) c ON c.result_id = p.result_id AND c.part_id = p.part_id AND c.v = p.version "
+                "ORDER BY p.created DESC LIMIT ?", (int(limit),))
+
+
 def program(rid: str, part_id: str, version: int | None = None) -> dict | None:
     sql = "SELECT * FROM programs WHERE result_id=? AND part_id=?" + (" AND version=?" if version else "") + " ORDER BY version DESC LIMIT 1"
     found = rows(sql, (rid, part_id, version) if version else (rid, part_id))

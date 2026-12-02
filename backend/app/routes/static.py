@@ -8,6 +8,7 @@ FILES = {"/": ("index.html", HTML), "/index.html": ("index.html", HTML), "/assem
          "/panel": ("panel.html", HTML),                                    # the chat inside SolidWorks' Task Pane (sw_panel)
          "/viewer.js": ("viewer.js", JS), "/solidworks.js": ("solidworks.js", JS), "/ui.js": ("ui.js", JS),
          "/cam.js": ("cam.js", JS), "/machining.js": ("machining.js", JS),  # studio step 4: the 3D machining view
+         "/app.css": ("app.css", CSS),   # the whole design (styles/app.css)
          "/ui.css": ("ui.css", CSS), "/brand.css": ("brand.css", CSS), "/gwc-logo.svg": ("gwc-logo.svg", "image/svg+xml")}
 
 
