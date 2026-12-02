@@ -887,3 +887,23 @@ body.chat-wide .stage-grid.review-stage{grid-template-columns:minmax(0,1fr)}
 @keyframes sf-lit{0%,16%,100%{background:var(--surface);border-color:var(--line-2);color:var(--primary-text);box-shadow:none}
   4%,11%{background:var(--brand-purple);border-color:var(--brand-purple);color:var(--on-accent);box-shadow:0 0 0 5px var(--brand-purple-soft)}}
 @keyframes sf-name{0%,16%,100%{color:var(--text)}4%,11%{color:var(--brand-purple)}}
+
+/* ---------------------------------------------------------------- 17. the build run: part meter and row markers */
+.batch-progress{flex-wrap:wrap}
+.part-meter{flex-basis:100%;display:flex;gap:4px;margin-top:8px}
+.pm-seg{flex:1;height:8px;border-radius:4px;background:var(--line-2);overflow:hidden;position:relative}
+.pm-built{background:var(--ok-mark)}
+.pm-failed{background:var(--bad-mark)}
+.pm-building{background:repeating-linear-gradient(135deg,var(--brand-purple) 0 8px,var(--brand-purple-soft) 8px 16px);background-size:22.6px 22.6px;animation:pm-stripes .7s linear infinite}
+.pm-preparing::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,var(--brand-blue),transparent);animation:pm-shimmer 1.4s var(--ease) infinite}
+.pm-waiting{animation:pm-wait 1.8s var(--ease) infinite}
+@keyframes pm-stripes{to{background-position:22.6px 0}}
+@keyframes pm-shimmer{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+@keyframes pm-wait{50%{opacity:.55}}
+/* each part's row: what is happening to it, at a glance */
+.flow-item>b::before{display:inline-block;width:1.4em;margin-right:6px;text-align:center;font:15px/1 "Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif}
+.flow-item[data-phase=building]>b::before{content:"⚙️";animation:turn 2s linear infinite}
+.flow-item[data-phase=preparing]>b::before{content:"📝";animation:cv-bob 1.2s var(--ease) infinite}
+.flow-item[data-phase=queued]>b::before,.flow-item[data-phase=to_prepare]>b::before,.flow-item[data-phase=listed]>b::before{content:"";width:8px;height:8px;margin:0 calc(.7em - 4px + 6px) 1px calc(.7em - 4px);border-radius:50%;background:var(--muted-ink);animation:pm-wait 1.8s var(--ease) infinite}
+.flow-item[data-phase=built]>b::before{content:"✓";color:var(--ok);font:700 14px/1 var(--font-ui)}
+.flow-item[data-phase=building]{background:linear-gradient(90deg,var(--brand-purple-soft),transparent 60%);border-radius:var(--r2)}

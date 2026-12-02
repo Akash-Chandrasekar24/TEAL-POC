@@ -1386,8 +1386,14 @@ def _no_pause(job, rounds=4):
 
 
 def _build_each(rid):
+    """Every queued part built in SolidWorks, one after another. Each built part's first check against the drawing runs in the background
+    while SolidWorks builds the next part (the check reads the exported mesh and the drawing: it needs no SolidWorks). The corrections,
+    which rebuild in SolidWorks, follow once every part is built, one part at a time, so SolidWorks only ever does one thing."""
+    from concurrent.futures import ThreadPoolExecutor
     from app.services.review import close_saved_app_documents
     batch = load_batch(rid)
+    checks = ThreadPoolExecutor(max_workers=VERIFY_WORKERS, thread_name_prefix="verify") if config.VERIFY_MODEL else None
+    first = {}
     for item in batch["items"]:
         if item["status"] != "queued":
             continue
@@ -1407,9 +1413,18 @@ def _build_each(rid):
         except Exception as ex:                                                  # noqa: BLE001
             item.update(status="build_failed", detail=f"{type(ex).__name__}: {ex}")
         _save_batch(rid, batch)
-        if item["status"] in _BUILT and config.VERIFY_MODEL:
-            _verify_and_correct(rid, item["part_id"], batch.get("llm"))
-            batch = load_batch(rid)
+        if item["status"] in _BUILT and checks:
+            first[item["part_id"]] = checks.submit(_verify_once, rid, item["part_id"], batch.get("llm"))
+    for part_id, check in first.items():                                         # corrections: SolidWorks again, one part at a time
+        try:
+            report = check.result()
+        except Exception as ex:                                                  # noqa: BLE001 - a failed check is redone in the loop
+            print(f"first check of {rid}/{part_id} failed: {type(ex).__name__}: {ex}")
+            report = None
+        _verify_and_correct(rid, part_id, batch.get("llm"), first=report)
+    if checks:
+        checks.shutdown(wait=False)
+    batch = load_batch(rid)
     batch["phase"] = "done"
     _save_batch(rid, batch)
 
@@ -1447,7 +1462,26 @@ def _repair_by_code(rid: str, part_id: str, item: dict, rep: dict) -> bool:
     return job["phase"] in _BUILT
 
 
-def _verify_and_correct(rid: str, part_id: str, llm_name=None) -> dict | None:
+VERIFY_WORKERS = 2               # first checks running beside the builds (each is a model call with pictures: within the provider's limit)
+
+
+def _verify_once(rid: str, part_id: str, llm_name=None) -> dict | None:
+    """One check of a built part against the drawing (read-only: the exported mesh and the drawing; no SolidWorks). None when not built."""
+    from app.agents import model_check as mc
+    from app.agents.playbook import for_result
+    item = next(i for i in load_batch(rid)["items"] if i["part_id"] == part_id)
+    job = item.get("job_id")
+    if not job or _job_phase(job) not in _BUILT:
+        return None
+    result = result_with_design(rid)
+    part = _part(result, part_id)
+    drawing = WORKFLOW.folder(job) / "drawing.png"
+    rep = mc.verify(WORKFLOW.artifact(job, "mesh"), drawing.read_bytes() if drawing.is_file() else None, result, part, llm_name,
+                    notes=for_result(rid, part.get("name") or part_id))
+    return {**rep, "_job": job}
+
+
+def _verify_and_correct(rid: str, part_id: str, llm_name=None, first: dict | None = None) -> dict | None:
     """The verification agent: the built model is measured and compared with the drawing (app.agents.model_check). Every wrong dimension
     and shape difference goes back to the build-list writer, the part is built again, and verified again (config.VERIFY_ROUNDS times);
     the best version (fewest problems) is kept and its verification is shown with the part."""
@@ -1456,15 +1490,19 @@ def _verify_and_correct(rid: str, part_id: str, llm_name=None) -> dict | None:
     try:
         result = result_with_design(rid)
         part = _part(result, part_id)
+        last_issues = None
         for round_no in range(config.VERIFY_ROUNDS + 1):
             item = next(i for i in load_batch(rid)["items"] if i["part_id"] == part_id)
             job = item["job_id"]
             if _job_phase(job) not in _BUILT:
                 break
-            drawing = WORKFLOW.folder(job) / "drawing.png"
-            from app.agents.playbook import for_result
-            rep = mc.verify(WORKFLOW.artifact(job, "mesh"), drawing.read_bytes() if drawing.is_file() else None, result, part, llm_name,
-                            notes=for_result(rid, part.get("name") or part_id))
+            if round_no == 0 and first and first.get("_job") == job:            # checked already, beside the next part's build
+                rep = first
+            else:
+                drawing = WORKFLOW.folder(job) / "drawing.png"
+                from app.agents.playbook import for_result
+                rep = mc.verify(WORKFLOW.artifact(job, "mesh"), drawing.read_bytes() if drawing.is_file() else None, result, part, llm_name,
+                                notes=for_result(rid, part.get("name") or part_id))
             entry = {"job_id": job, "list_id": item.get("list_id"), "round": round_no, "summary": mc.summary(rep), "issues": rep["issues"],
                      "ok": rep["ok"], "wrong": rep["wrong"][:20], "differences": ((rep.get("check") or {}).get("differences") or [])[:10],
                      "checked": len((rep.get("check") or {}).get("dimensions") or [])}
@@ -1478,6 +1516,9 @@ def _verify_and_correct(rid: str, part_id: str, llm_name=None) -> dict | None:
                 _save_batch(rid, batch)
             if rep["ok"] or round_no == config.VERIFY_ROUNDS:
                 break
+            if last_issues is not None and entry["issues"] >= last_issues:      # the last correction did not help: stop rebuilding
+                break
+            last_issues = entry["issues"]
             still = {d.get("text") for d in rep["wrong"]} & previous
             previous = {d.get("text") for d in rep["wrong"]}
             if _repair_by_code(rid, part_id, item, rep):                        # exact fixes from the measurements: no AI in between

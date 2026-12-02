@@ -50,7 +50,7 @@ function flowBox(r, data, reload, status) {
   const built = items.filter((it) => ["awaiting_review", "accepted", "exported"].includes(phaseOf(it)));
   const rows = items.map((it) => {
     const ph = phaseOf(it), ok = ["awaiting_review", "accepted", "exported"].includes(ph), bad = FLOW_ITEM[ph] === "Not built";
-    const row = el("li", { class: `flow-item ${ok ? "ok" : bad ? "bad" : "busy"}` }, el("b", { text: it.name }), el("span", { text: FLOW_ITEM[ph] || ph }));
+    const row = el("li", { class: `flow-item ${ok ? "ok" : bad ? "bad" : "busy"}`, "data-phase": ok ? "built" : ph }, el("b", { text: it.name }), el("span", { text: FLOW_ITEM[ph] || ph }));
     const why = it.job?.detail || it.detail;
     if (bad && why) row.append(el("small", { text: why.slice(0, 220) }));
     if (ok && it.verification) row.append(verificationBox(it.verification));   // the built model checked against the drawing
@@ -72,8 +72,13 @@ function flowBox(r, data, reload, status) {
       asm.status === "incomplete" ? `Assembly incomplete: ${(asm.detail || "").slice(0, 220)}` :
       ["awaiting_review", "accepted", "exported"].includes(asm.status) ? "Assembly built: one SolidWorks file for the whole drawing" : `Assembly not built: ${(asm.detail || asm.status).slice(0, 220)}` }) : null;
   const doneN = items.filter((it) => !["to_prepare", "preparing", "listed", "queued", "building"].includes(phaseOf(it))).length;
+  // the part meter: one segment per part (built, being built, writing its list, waiting), animated while the run goes on
+  const meterState = (it) => { const ph = phaseOf(it); return ["awaiting_review", "accepted", "exported"].includes(ph) ? "built" : ph === "building" ? "building"
+    : ph === "preparing" ? "preparing" : FLOW_ITEM[ph] === "Not built" ? "failed" : "waiting"; };
+  const meter = running && items.length ? el("div", { class: "part-meter", role: "img", "aria-label": `${doneN} of ${items.length} parts done` },
+    ...items.map((it) => el("span", { class: `pm-seg pm-${meterState(it)}`, title: `${it.name}: ${FLOW_ITEM[phaseOf(it)] || phaseOf(it)}` }))) : null;
   const head = running ? el("div", { class: "batch-progress" }, el("span", { class: "spinner", "aria-hidden": "true" }),
-      el("b", { text: batch.phase === "preparing" ? "Preparing every part" : batch.phase === "assembling" ? "Assembling" : `Building in SolidWorks: ${doneN} of ${items.length}` }))
+      el("b", { text: batch.phase === "preparing" ? "Preparing every part" : batch.phase === "assembling" ? "Assembling" : `Building in SolidWorks: ${doneN} of ${items.length}` }), meter)
     : el("p", { class: "hint", text: !sw.ready ? `SolidWorks is not ready: ${sw.detail || ""}` : batch?.flow === "one_button" && batch.phase === "done"
       ? `Done: ${built.length} of ${items.length} part${items.length === 1 ? "" : "s"} built.${batch.error ? " " + batch.error : ""}`
       : stopped ? "The last run stopped because the server restarted. Press Continue: parts already built are kept, the rest are built now."
